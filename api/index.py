@@ -1510,6 +1510,21 @@ def _render(client_filter: str | None = None) -> str:
         """Id d'organisation ManyReach pour les liens de CETTE entrée."""
         return _space_org.get(str(_eff_client_id(a) or ""), _mr_org_default)
 
+    # MAQUETTES (Rudy 30/11) : bouton « Envoyer maquette » sur les alertes du
+    # compte principal seulement (les espaces clients ne vendent pas de site).
+    try:
+        from src.manyreach import workspace_api_keys as _wak_m
+        _ws_ids = set((_wak_m() or {}).keys())
+    except Exception:  # noqa: BLE001
+        _ws_ids = set()
+    try:
+        from src import maquettes as _maqm
+        _maq_fiches = _maqm.toutes() if kvstore.kv_available() else []
+    except Exception:  # noqa: BLE001
+        _maq_fiches = []
+    _maq_par_email = {str(f.get("email") or "").lower(): f for f in _maq_fiches
+                      if isinstance(f, dict)}
+
     def _alert_row(a: dict) -> str:
         intent = a.get("intent", "")
         intent_label, intent_color = _INTENT_FR.get(intent, (intent, "#8a8579"))
@@ -1830,6 +1845,36 @@ def _render(client_filter: str | None = None) -> str:
             f'et l\'envoie dans le fil ManyReach, puis retire l\'alerte">🤖 Réponse auto</button>'
             f'</form>'
         )
+        # ENVOYER MAQUETTE (Rudy 30/11) : le PC fabrique la maquette d'après le
+        # fil, la publie sur WordPress, et le cron l'envoie 36 h après la
+        # dernière réponse du prospect. Le clic ferme la discussion ici.
+        maquette_btn = ""
+        if str(_eff_client_id(a) or "") not in _ws_ids:
+            _mf = _maq_par_email.get(prospect_email.lower().strip())
+            if _mf and _mf.get("etat") in ("demandee", "en_cours", "prete", "envoi"):
+                maquette_btn = (
+                    '<span class="alert-mr alert-mr-maq" style="opacity:.7;cursor:default" '
+                    'title="Une maquette est déjà en préparation pour ce prospect '
+                    '(carte 🎨 Maquettes)">🎨 maquette en cours</span>'
+                )
+            else:
+                _mq_confirm = (f"Préparer une maquette pour {prospect_email} et la lui envoyer "
+                               f"36 h après sa dernière réponse ? La discussion sera fermée ici.").replace("'", "’")
+                maquette_btn = (
+                    f'<form method="POST" action="/{keyparam}" style="display:inline" '
+                    f'onsubmit="if(!confirm(\'{html.escape(_mq_confirm)}\'))return false;'
+                    f'this.querySelector(\'button\').disabled=true;return true;">'
+                    f'<input type="hidden" name="action" value="demande_maquette">'
+                    f'<input type="hidden" name="email" value="{html.escape(prospect_email)}">'
+                    f'<input type="hidden" name="prospect_id" value="{html.escape(str(a.get("prospect_id") or ""))}">'
+                    f'<input type="hidden" name="message_id" value="{html.escape(msgid)}">'
+                    f'<input type="hidden" name="reply_at" value="{html.escape(str(a.get("reply_at") or a.get("at") or ""))}">'
+                    f'<input type="hidden" name="alert_id" value="{alert_id}">'
+                    f'<button type="submit" class="alert-mr alert-mr-maq" '
+                    f'title="Génère une maquette de home à partir du fil, la publie sur WordPress '
+                    f'et l\'envoie 36 h après sa dernière réponse (jours ouvrés). Ferme la discussion.">'
+                    f'🎨 Envoyer maquette</button></form>'
+                )
         # RÉPONSE DANS MANYREACH (via API) : UNIQUEMENT pour les orphelins (hors
         # campagne) que l'UI ManyReach n'affiche pas. Les classiques se répondent
         # APPRENDRE D'UN CLIC (Rudy 14/11). « Pas une alerte » dit au bot que
@@ -1884,6 +1929,7 @@ def _render(client_filter: str | None = None) -> str:
             {mise_en_relation}
             {triage_html}
             {ai_close_btn}
+            {maquette_btn}
             {sender_chip}
             <span class="alert-when">{when}</span>
             {_retard}
@@ -2381,6 +2427,95 @@ def _render(client_filter: str | None = None) -> str:
             "</div>"
         )
 
+    # 🎨 MAQUETTES DEMANDÉES (Rudy 30/11). Ce que le bouton a lancé, où ça en
+    # est, quand ça part — et si le PC, seul à pouvoir les fabriquer, est allumé.
+    _MAQ_ETATS = {
+        "demandee": ("en attente du PC", "#b45309"),
+        "en_cours": ("fabrication en cours", "#3b6fd4"),
+        "prete": ("prête, envoi programmé", "#7c3aed"),
+        "envoi": ("envoi en cours", "#7c3aed"),
+        "envoyee": ("envoyée", "#15803d"),
+        "echec": ("échec, nouvel essai", "#d4493f"),
+        "annulee": ("annulée", "#a39c8c"),
+    }
+    _maq_rows = []
+    for _f in _maq_fiches:
+        if not isinstance(_f, dict):
+            continue
+        _et = str(_f.get("etat") or "")
+        _fin = _et in ("envoyee", "annulee")
+        _ref = str(_f.get("envoyee_le") or _f.get("maj_le") or _f.get("demandee_le") or "")
+        try:
+            if _fin and (_dtr.now(_tzr.utc) - _dtr.fromisoformat(_ref)).days > 10:
+                continue
+        except Exception:  # noqa: BLE001
+            pass
+        _lbl_m, _col_m = _MAQ_ETATS.get(_et, (_et, "#64748b"))
+        if _et == "echec" and int(_f.get("essais") or 0) >= 3:
+            _lbl_m = "échec définitif"
+        _det = []
+        if _f.get("lien"):
+            _l = html.escape(str(_f["lien"]))
+            _det.append(f'<a href="{_l}" target="_blank" rel="noopener">voir la maquette</a>')
+        if _et == "prete" and _f.get("echeance"):
+            _det.append("part le " + html.escape(_time_fr(str(_f["echeance"]))))
+        if _et == "envoyee" and _f.get("envoyee_le"):
+            _det.append("partie le " + html.escape(_time_fr(str(_f["envoyee_le"]))))
+        if _f.get("prix"):
+            _det.append("avec les tarifs")
+        if _f.get("modele"):
+            _det.append(html.escape(str(_f["modele"])))
+        if _f.get("erreur") and _et in ("echec", "prete", "en_cours"):
+            _det.append('<span style="color:#d4493f">' + html.escape(str(_f["erreur"])[:160]) + "</span>")
+        _maq_rows.append(
+            '<div class="sent-row">'
+            + f'<span class="sent-pill" style="color:{_col_m};border:1px solid {_col_m}40">{html.escape(_lbl_m)}</span>'
+            + f'<span class="sent-email">{html.escape(str(_f.get("email") or ""))}</span>'
+            + f'<span class="sent-when" style="flex:1">{" · ".join(_det)}</span>'
+            + ("" if _fin else (
+                f'<form method="POST" action="/{keyparam}" style="display:inline" '
+                f'onsubmit="if(!confirm(\'Annuler cette maquette ? Rien ne sera envoyé.\'))return false;{_JS_OFF}">'
+                + '<input type="hidden" name="action" value="annuler_maquette">'
+                + f'<input type="hidden" name="email" value="{html.escape(str(_f.get("email") or ""))}">'
+                + '<button type="submit" class="alert-dismiss" title="Annuler : rien ne sera envoyé">✕</button>'
+                + '</form>'))
+            + '</div>'
+        )
+    _pc = {}
+    try:
+        _pc = _maqm.dernier_battement() if kvstore.kv_available() else {}
+    except Exception:  # noqa: BLE001
+        _pc = {}
+    _attente = [f for f in _maq_fiches if isinstance(f, dict) and f.get("etat") == "demandee"]
+    _pc_txt = ""
+    if _pc.get("at"):
+        try:
+            _pc_min = int((_dtr.now(_tzr.utc) - _dtr.fromisoformat(str(_pc["at"]))).total_seconds() // 60)
+        except Exception:  # noqa: BLE001
+            _pc_min = 0
+        _pc_ko = _pc_min > 40
+        _pc_txt = (
+            '<div style="margin-top:10px;font-size:12px;color:' + ("#b45309" if _pc_ko else "#a39c8c") + '">'
+            + ("⚠️ " if _pc_ko else "🖥️ ")
+            + f"PC vu il y a {_pc_min // 60} h {_pc_min % 60:02d} min"
+            + (" · <b>allume-le</b> : lui seul fabrique les maquettes" if (_pc_ko and _attente) else "")
+            + "</div>"
+        )
+    elif _attente:
+        _pc_txt = ('<div style="margin-top:10px;font-size:12px;color:#b45309">⚠️ le PC n\'a encore '
+                   "jamais pris de demande : la tâche planifiée « Maquettes auto » n'est pas installée.</div>")
+    maquettes_card = "" if not (_maq_rows or _pc_txt) else f"""
+  <div class="card">
+    <h2>🎨 Maquettes <span class="badge">{len(_maq_rows)}</span></h2>
+    <div class="alert-explain">
+      Lancées par <b>🎨 Envoyer maquette</b> : le PC fabrique la maquette, la publie sur
+      WordPress, puis elle part toute seule <b>36 h après la dernière réponse</b> du
+      prospect (jours ouvrés, 9 h – 19 h). <b>✕</b> pour annuler avant l'envoi.
+    </div>
+    {"".join(_maq_rows) or '<div class="empty-section">Aucune maquette en cours.</div>'}
+    {_pc_txt}
+  </div>"""
+
     relances_card = f"""
   <div class="card">
     <h2>📅 Relances programmées <span class="badge">{len(_rdv_rows)}</span></h2>
@@ -2643,7 +2778,14 @@ def _render(client_filter: str | None = None) -> str:
 
  /* ALERTS */
  .alert-row{{background:#fff;border:1px solid #efe7d3;border-radius:10px;padding:9px 12px;margin-top:8px}}
- .alert-head{{display:flex;align-items:center;gap:7px;margin-bottom:4px;flex-wrap:wrap}}
+ .alert-head{{display:flex;align-items:center;gap:7px;margin-bottom:4px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;padding-bottom:2px}}
+ .alert-head>*{{flex-shrink:0;white-space:nowrap}}
+ .alert-head>.alert-email{{flex-shrink:1;min-width:90px;overflow:hidden;text-overflow:ellipsis}}
+ .alert-head form{{margin:0}}
+ .alert-mr-maq{{background:#fff7ed;color:#c2410c;border:1px solid #fdba74}}
+ .alert-mr-maq:hover{{background:#ffedd5}}
+ .fil-sort{{transition:opacity .18s,transform .18s}}
+ .fil-sort.part{{opacity:0;transform:translateX(12px)}}
  .alert-intent{{font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:6px;white-space:nowrap}}
  .alert-email{{font-weight:700;color:#2b2823;font-size:13px}}
  .alert-orphan{{font-size:10px;font-weight:600;color:#a07520;background:#faefd6;border:1px solid #f0e2c2;padding:1px 6px;border-radius:6px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}}
@@ -2910,6 +3052,8 @@ def _render(client_filter: str | None = None) -> str:
 
   {attentes_card}
 
+  {maquettes_card}
+
   {relances_card}
 
   {challenges_card}
@@ -2950,6 +3094,37 @@ def _render(client_filter: str | None = None) -> str:
   </details>
 
 </div>
+
+<!-- CLICS INSTANTANES (Rudy 30/11). Fermer une alerte, demander une maquette,
+     annuler une relance : la ligne disparait tout de suite, le serveur est
+     prevenu en arriere-plan. En cas d'echec, on recharge : rien n'est perdu. -->
+<script>
+(function(){{
+  var RAPIDES = {{dismiss_alert:1, demande_maquette:1, annuler_maquette:1, drop_relance:1}};
+  document.addEventListener('submit', function(ev){{
+    var f = ev.target;
+    if (!f || !f.querySelector) return;
+    var a = f.querySelector('input[name=action]');
+    if (!a || !RAPIDES[a.value] || ev.defaultPrevented) return;
+    var ligne = f.closest('.alert-row, .error-row, .sent-row');
+    if (!ligne || !window.fetch || !window.URLSearchParams) return;
+    ev.preventDefault();
+    var corps = new URLSearchParams(new FormData(f));
+    corps.set('_ajax', '1');
+    ligne.classList.add('fil-sort', 'part');
+    setTimeout(function(){{ if (ligne.parentNode) ligne.parentNode.removeChild(ligne); }}, 200);
+    fetch(f.getAttribute('action') || location.pathname + location.search, {{
+      method: 'POST', body: corps,
+      headers: {{'Content-Type': 'application/x-www-form-urlencoded'}}
+    }}).then(function(r){{
+      if (!r.ok) throw new Error(r.status);
+    }}).catch(function(){{
+      alert("Le serveur n'a pas pris le clic : la page va se recharger.");
+      location.reload();
+    }});
+  }});
+}})();
+</script>
 
 <!-- RESTER OU L'ON ETAIT (Rudy 16/11). Chaque bouton POSTe puis le serveur
      renvoie un 303 vers le dashboard : le navigateur recharge, donc revient
@@ -3572,6 +3747,26 @@ class handler(BaseHTTPRequestHandler):
                         "intent": "manual_reply", "status": log_status,
                         "reply": "", "response": "",
                     })
+        elif action == "demande_maquette":
+            # Bouton « Envoyer maquette » (Rudy 30/11) : la demande part dans la
+            # file du PC, et la discussion se ferme ici comme il l'a demandé.
+            from src import maquettes as _maq
+            _mem = (form.get("email") or "").strip().lower()
+            _maid = (form.get("alert_id") or "").strip()
+            if _mem:
+                _maq.demander(_mem, {
+                    "prospect_id": (form.get("prospect_id") or "").strip(),
+                    "message_id": (form.get("message_id") or "").strip(),
+                    "reply_at": (form.get("reply_at") or "").strip(),
+                    "alert_id": _maid,
+                })
+            if _maid:
+                kvstore.dismiss_alert(_maid)
+        elif action == "annuler_maquette":
+            from src import maquettes as _maq
+            _mem = (form.get("email") or "").strip().lower()
+            if _mem:
+                _maq.annuler(_mem)
         elif action == "plan_relance":
             # Ajout a la main : une date donnee au telephone, ou un prospect
             # traite avant que le bot sache lire ces dates.
@@ -4108,6 +4303,15 @@ class handler(BaseHTTPRequestHandler):
                 pass
             ov["sending"] = sending
             kvstore.set_settings_overrides(ov)
+        # CLIC SANS RECHARGEMENT (Rudy 30/11 : « les suppressions sont trop
+        # lentes »). Le ✕ attendait le rendu complet du tableau de bord, appels
+        # ManyReach compris. La page retire la ligne tout de suite et n'attend
+        # qu'un accusé de réception.
+        if form.get("_ajax") == "1":
+            self.send_response(204)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
         # redirect back to dashboard (en conservant la vue compte si pertinent)
         keyq = os.environ.get("DASHBOARD_KEY")
         loc = f"/?key={keyq}" if keyq else "/"

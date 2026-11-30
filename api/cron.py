@@ -84,6 +84,16 @@ def _bumps_due() -> bool:
         return False
 
 
+def _maquettes_dues() -> bool:
+    """Une maquette prete attend son envoi (bouton « Envoyer maquette », 30/11).
+    Lecture KV seule, sans appel ManyReach : ne coute rien quand la file est vide."""
+    try:
+        from src import maquettes
+        return bool(maquettes.dues_possibles(maquettes.toutes()))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _rattrapage_due() -> bool:
     try:
         sys.path.insert(0, str(ROOT / "api"))
@@ -147,7 +157,17 @@ class handler(BaseHTTPRequestHandler):
                 "--limit", limit,
                 "--since-days", since_days,
             ]
-            if _spaces_due():
+            if _maquettes_dues():
+                # TOUR DEDIE AUX MAQUETTES : rare (quelques-unes par semaine) et
+                # promis a heure fixe (36 h apres la reponse du prospect). Le
+                # tour ne fait rien de plus que verifier l'heure tant qu'elle
+                # n'est pas venue, une fois toutes les 2 h par maquette.
+                from src import maquettes
+                from src.manyreach import ManyReachClient
+                with ManyReachClient() as _mrq:
+                    result["maquettes"] = maquettes.envoyer_dues(_mrq, budget_s=CRON_ENVELOPE_S - 4)
+                result["main"] = "saute (tour dedie aux maquettes)"
+            elif _spaces_due():
                 # TOUR DEDIE AUX ESPACES : on ne lance PAS le passage principal.
                 # Partager l'enveloppe entre les deux ne marche pas — mesure le
                 # 06/09 : le passage principal la consomme entierement et les
