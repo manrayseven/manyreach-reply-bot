@@ -1637,7 +1637,7 @@ def _render(client_filter: str | None = None) -> str:
                 _emhint += f" (copie {html.escape(orphan)} en CC)"
             _btns.append(
                 f'<a class="alert-mr alert-mr-sec" href="{html.escape(_mailto)}" '
-                f'title="{_emhint}. Peut ne rien faire sans client mail par défaut.">✉ Email</a>'
+                f'title="{_emhint}. Peut ne rien faire sans client mail par défaut.">✉</a>'
             )
         mr_link_html = "".join(_btns)
         frm = html.escape(prospect_email)
@@ -1925,20 +1925,24 @@ def _render(client_filter: str | None = None) -> str:
             <a class="alert-email" href="{html.escape(_mailto)}">{frm}</a>
             {client_chip}
             {orphan_chip}
-            {mr_link_html}
-            {mise_en_relation}
-            {triage_html}
-            {ai_close_btn}
-            {maquette_btn}
             {sender_chip}
+            {triage_html}
             <span class="alert-when">{when}</span>
             {_retard}
-            {lecon_btn}
-            <form method="POST" action="/{keyparam}" style="display:inline" onsubmit="this.querySelector('button').disabled=true;return true;">
-              <input type="hidden" name="action" value="dismiss_alert">
-              <input type="hidden" name="alert_id" value="{alert_id}">
-              <button type="submit" class="alert-dismiss" title="Marquer comme traité (cache cette alerte)">✕</button>
-            </form>
+          </div>
+          <div class="alert-actions">
+            <div class="act act-conv">{mr_link_html}</div>
+            <div class="act">{mise_en_relation}</div>
+            <div class="act">{ai_close_btn}</div>
+            <div class="act">{maquette_btn}</div>
+            <div class="act">{lecon_btn}</div>
+            <div class="act act-x">
+              <form method="POST" action="/{keyparam}" onsubmit="this.querySelector('button').disabled=true;return true;">
+                <input type="hidden" name="action" value="dismiss_alert">
+                <input type="hidden" name="alert_id" value="{alert_id}">
+                <button type="submit" class="alert-dismiss" title="Marquer comme traité (cache cette alerte)">✕</button>
+              </form>
+            </div>
           </div>
           <div class="alert-msg">{reply_txt}</div>
           {reply_box}
@@ -2778,10 +2782,17 @@ def _render(client_filter: str | None = None) -> str:
 
  /* ALERTS */
  .alert-row{{background:#fff;border:1px solid #efe7d3;border-radius:10px;padding:9px 12px;margin-top:8px}}
- .alert-head{{display:flex;align-items:center;gap:7px;margin-bottom:4px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;padding-bottom:2px}}
- .alert-head>*{{flex-shrink:0;white-space:nowrap}}
- .alert-head>.alert-email{{flex-shrink:1;min-width:90px;overflow:hidden;text-overflow:ellipsis}}
+ .alert-head{{display:flex;align-items:center;gap:7px;margin-bottom:6px;flex-wrap:wrap}}
  .alert-head form{{margin:0}}
+ .alert-actions{{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1.45fr) minmax(0,1.15fr) minmax(0,1.45fr) minmax(0,1.25fr) 26px;gap:6px;align-items:center;max-width:820px;margin-bottom:7px}}
+ .alert-actions .act{{min-width:0;display:flex;gap:4px}}
+ .alert-actions .act form{{margin:0;display:flex!important;flex:1;min-width:0}}
+ .alert-actions .act-conv .alert-mr-sec{{flex:0 0 30px;padding:0}}
+ .alert-when+.alert-when{{margin-left:0}}
+ .alert-actions .alert-mr,.alert-actions .lecon-btn{{flex:1;min-width:0;height:26px;box-sizing:border-box;display:flex;align-items:center;justify-content:center;gap:4px;padding:0 6px;border-radius:7px;font-size:11.5px;font-weight:700;font-family:inherit;line-height:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}}
+ .alert-actions .act-x{{justify-content:flex-end}}
+ .alert-actions .act-x form{{flex:0 0 auto}}
+ @media (max-width:720px){{.alert-actions{{grid-template-columns:repeat(3,minmax(0,1fr))}}}}
  .alert-mr-maq{{background:#fff7ed;color:#c2410c;border:1px solid #fdba74}}
  .alert-mr-maq:hover{{background:#ffedd5}}
  .fil-sort{{transition:opacity .18s,transform .18s}}

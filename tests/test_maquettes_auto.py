@@ -237,7 +237,13 @@ def test_le_bouton_ferme_la_discussion_et_le_clic_est_instantane():
     assert "_maq.demander(" in bloc and "kvstore.dismiss_alert(" in bloc
     assert 'if form.get("_ajax") == "1":' in IDX and "send_response(204)" in IDX
     assert "dismiss_alert:1" in IDX
-    assert "flex-wrap:nowrap" in IDX
+    # Boutons : emplacements fixes d'une fiche à l'autre, jamais de défilement horizontal (30/11).
+    assert 'class="alert-actions"' in IDX and "overflow-x:auto" not in IDX.split(".alert-actions{{")[0][-400:]
+    i2 = IDX.index('<div class="alert-actions">')
+    rangee = IDX[i2:i2 + 900]
+    ordre = ["{mr_link_html}", "{mise_en_relation}", "{ai_close_btn}", "{maquette_btn}", "{lecon_btn}", "dismiss_alert"]
+    pos = [rangee.index(x) for x in ordre]
+    assert pos == sorted(pos), pos
 
 
 def test_rendu_avec_bouton_et_carte():
