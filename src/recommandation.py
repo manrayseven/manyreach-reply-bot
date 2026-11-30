@@ -45,6 +45,19 @@ ORIENTE = re.compile(
     r"(?:contact(?:er|ez)?|ecri(?:re|vez)|adress(?:er|ez)|voir (?:avec|plutot)|voyez"
     r"|transm(?:ettre|ettez|is)|envoy(?:er|ez)|joindre|interlocut|responsable|en charge"
     r"|qui (?:gere|s'occupe)|s'occupe|service|plutot|merci de|prendre contact|a l'attention)")
+# Une absence qui confie TOUTES les demandes à quelqu'un d'autre (une agence le
+# 27/11, un théâtre municipal le 29/11 : « je vous remercie d'adresser votre
+# mail à accueil@… »). Même lecture que PASSE_LA_MAIN dans Lead Finder.
+PASSE_LA_MAIN = re.compile(
+    r"(?:pour (?:toute|toutes|tout) (?:demande|question|information|sollicitation|suivi|autre)"
+    r"|(?:merci de |merci d'|veuillez |vous pouvez |je vous invite a |(?:je|nous) vous (?:remercie|remercions|prie|prions) (?:de |d'))"
+    r"(?:contacter|vous adresser|adresser|ecrire|joindre|prendre contact|envoyer|transmettre|faire suivre|renvoyer|rediriger))")
+# Une absence qui finit : le relais ne vaut que pour quelques jours.
+RETOUR_DATE = re.compile(
+    r"(?:jusqu'(?:au|a)\b|de retour|a mon retour|des mon retour|retour (?:le|prevu)"
+    r"|\bdu \d{1,2}(?:er)? (?:au|[a-z]+ au)\b"
+    r"|\bau \d{1,2}(?:er)? (?:janvier|fevrier|mars|avril|mai|juin|juillet|aout|septembre|octobre|novembre|decembre)"
+    r"|\buntil\b|\bback on\b)")
 _NOUS = re.compile(r"webmarketing|growpulser|growposter")
 
 
@@ -78,7 +91,11 @@ def lire_recommandation(corps: str, de: str, a: str = "") -> list[str]:
     fin = FORMULE_FIN.search(masque)
     utile = s[:fin.start()] if fin and fin.start() > 0 else s[:400]
     utile_m = _masquer(utile)
-    if REFUS.search(utile_m) or ABSENCE.search(masque) or NE_PLUS_ECRIRE.search(utile_m):
+    if REFUS.search(utile_m) or NE_PLUS_ECRIRE.search(utile_m):
+        return []
+    # Une absence n'oriente vers personne, SAUF quand elle passe la main sans
+    # date de retour.
+    if ABSENCE.search(masque) and not (PASSE_LA_MAIN.search(utile_m) and not RETOUR_DATE.search(masque)):
         return []
     moi = (de or "").strip().lower()
     nous = (a or "").strip().lower()
