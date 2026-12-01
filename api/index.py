@@ -2367,6 +2367,7 @@ def _render(client_filter: str | None = None) -> str:
     _rdv_rows = []
     from datetime import datetime as _dtr, timezone as _tzr  # noqa: PLC0415
     _today = _dtr.now(_tzr.utc).date().isoformat()
+    _rendu_iso = _dtr.now(_tzr.utc).isoformat()
     _JS_OFF = "this.querySelector('button').disabled=true;return true;"
     for _r in _rdvs:
         _rem = html.escape(str(_r.get("email") or ""))
@@ -2818,6 +2819,10 @@ def _render(client_filter: str | None = None) -> str:
  .alert-mr-maq{{background:#fff7ed;color:#c2410c;border:1px solid #fdba74}}
  .alert-mr-maq:hover{{background:#ffedd5}}
  .fil-sort{{transition:opacity .18s,transform .18s}}
+ #majBandeau{{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:50;display:none;background:#26231e;color:#fff;border-radius:999px;padding:9px 18px;font-size:13px;font-weight:700;box-shadow:0 6px 24px rgba(0,0,0,.25);cursor:pointer;border:0}}
+ #majBandeau.vu{{display:block}}
+ #majEtat{{position:fixed;right:10px;bottom:8px;z-index:40;font-size:10.5px;color:#a39c8c;background:rgba(255,255,255,.85);border:1px solid #eee4d0;border-radius:8px;padding:3px 8px}}
+ #majEtat.ko{{color:#b45309;border-color:#f0c9a0}}
  .fil-sort.part{{opacity:0;transform:translateX(12px)}}
  .alert-intent{{font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:6px;white-space:nowrap}}
  .alert-email{{font-weight:700;color:#2b2823;font-size:13px}}
@@ -3130,6 +3135,73 @@ def _render(client_filter: str | None = None) -> str:
 
 </div>
 
+<!-- LA PAGE SE MET A JOUR TOUTE SEULE (Rudy 01/12 : « faut vraiment que ça
+     fonctionne toujours »). Le tableau de bord ne se rechargeait jamais : un
+     onglet ouvert a 13 h affichait encore a 20 h les alertes de 13 h, et dix-sept
+     reponses arrivees entre-temps restaient invisibles. Chaque minute, la page
+     demande au serveur combien de reponses sont remontees depuis son affichage.
+     S'il y en a : elle se recharge si personne n'y touche (onglet en
+     arriere-plan, ou une minute sans souris ni clavier), sinon elle affiche un
+     bandeau a cliquer — jamais de rechargement pendant une saisie. -->
+<button id="majBandeau" type="button"></button>
+<div id="majEtat" title="La page vérifie chaque minute si de nouvelles réponses sont remontées"></div>
+<script>
+(function(){{
+  var RENDU = '{_rendu_iso}';
+  var debut = Date.now(), dernierGeste = Date.now(), dernierOk = Date.now(), nouvelles = 0;
+  var bandeau = document.getElementById('majBandeau'), etat = document.getElementById('majEtat');
+  var titre = document.title;
+  ['mousemove','keydown','scroll','click','touchstart'].forEach(function(e){{
+    window.addEventListener(e, function(){{ dernierGeste = Date.now(); }}, {{passive:true}});
+  }});
+  function enSaisie(){{
+    var a = document.activeElement;
+    if (a && /^(TEXTAREA|SELECT)$/.test(a.tagName)) return true;
+    if (a && a.tagName === 'INPUT' && !/^(button|submit|hidden|checkbox|radio)$/.test(a.type)) return true;
+    var t = document.querySelectorAll('textarea');
+    for (var i = 0; i < t.length; i++) if ((t[i].value || '').trim()) return true;
+    return false;
+  }}
+  function recharger(){{
+    // Même clé que le script « rester où l'on était », plus bas (écrite en deux morceaux :
+    // son test repère ce script-là par la première occurrence de la clé).
+    try {{ sessionStorage.setItem('dash' + ':scroll', String(window.scrollY || 0)); }} catch (e) {{}}
+    location.reload();
+  }}
+  function heure(ms){{ var d = new Date(ms); return ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2); }}
+  function afficher(){{
+    var ko = Date.now() - dernierOk > 5 * 60000;
+    etat.className = ko ? 'ko' : '';
+    etat.textContent = ko ? '⚠ vérification impossible depuis ' + heure(dernierOk) + ' — recharge la page'
+                          : 'page de ' + heure(debut) + ' · vérifiée à ' + heure(dernierOk);
+    if (nouvelles > 0) {{
+      bandeau.textContent = '🔔 ' + nouvelles + (nouvelles > 1 ? ' nouvelles réponses' : ' nouvelle réponse') + ' — afficher';
+      bandeau.className = 'vu';
+      document.title = '(' + nouvelles + ') ' + titre;
+    }}
+  }}
+  bandeau.addEventListener('click', recharger);
+  function verifier(){{
+    if (!window.fetch) return;
+    var sep = location.search ? '&' : '?';
+    fetch(location.pathname + location.search + sep + 'etat=1&depuis=' + encodeURIComponent(RENDU), {{cache:'no-store'}})
+      .then(function(r){{ if (!r.ok) throw new Error(r.status); return r.json(); }})
+      .then(function(j){{
+        dernierOk = Date.now();
+        nouvelles = j.nouvelles || 0;
+        afficher();
+        var inactif = document.hidden || Date.now() - dernierGeste > 60000;
+        var vieille = Date.now() - debut > 20 * 60000;
+        if ((nouvelles > 0 || vieille) && inactif && !enSaisie()) recharger();
+      }})
+      .catch(function(){{ afficher(); }});
+  }}
+  afficher();
+  setInterval(verifier, 60000);
+  document.addEventListener('visibilitychange', function(){{ if (!document.hidden) verifier(); }});
+}})();
+</script>
+
 <!-- CLICS INSTANTANES (Rudy 30/11). Fermer une alerte, demander une maquette,
      annuler une relance : la ligne disparait tout de suite, le serveur est
      prevenu en arriere-plan. En cas d'echec, on recharge : rien n'est perdu. -->
@@ -3208,12 +3280,44 @@ class handler(BaseHTTPRequestHandler):
         if not kvstore.kv_available():
             self._send(200, "<h2>KV non configurée</h2><p>Connecte une base Vercel KV au projet (voir DEPLOY-VERCEL.md).</p>", html_=True)
             return
+        if query.get("etat"):
+            self._etat((query.get("depuis", [""])[0] or "").strip())
+            return
         _pdf_cid = (query.get("rapport_pdf", [None])[0] or "").strip()
         if _pdf_cid:
             self._rapport_pdf(_pdf_cid)
             return
         _cf = query.get("client", [None])[0]
         self._send(200, _render(client_filter=_cf), html_=True)
+
+    def _etat(self, depuis: str):
+        """Réponses remontées depuis l'instant `depuis` (ISO). Lecture légère :
+        la page l'interroge chaque minute pour savoir si elle est périmée."""
+        nouvelles, dernier = 0, ""
+        try:
+            raw = kvstore._cmd("LRANGE", kvstore.ALERTS_KEY, "0", "39")
+            vus = set()
+            for item in raw if isinstance(raw, list) else []:
+                try:
+                    a = json.loads(item)
+                except (json.JSONDecodeError, TypeError):
+                    continue
+                at = str(a.get("at") or "")
+                cle = f"{at}|{(a.get('from') or '').lower()}"
+                if not at or cle in vus:
+                    continue
+                vus.add(cle)
+                dernier = max(dernier, at)
+                if depuis and at > depuis:
+                    nouvelles += 1
+        except Exception:  # noqa: BLE001
+            pass
+        corps = json.dumps({"nouvelles": nouvelles, "dernier": dernier}).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(corps)
 
     def _rapport_pdf(self, cid: str):
         """Rapport des mises en relation d'un compte, en fichier PDF téléchargé."""
