@@ -1428,8 +1428,19 @@ def _render(client_filter: str | None = None) -> str:
             f'<h2>{_icon} {_rname} <span class="report-when">généré {_rwhen}</span>{_close_report}</h2>'
             f'<div id="reportHtml" class="report-render">{_rbody}</div>'
             '<div class="report-actions">'
-            f'<button type="button" class="btn-primary" onclick="{_copy_js}">📋 Copier le rapport</button>'
-            f'<button type="button" class="btn-outline" onclick="{_pdf_js}">🖨 PDF</button>'
+            f'<button type="button" class="{"btn-outline" if _is_handoff else "btn-primary"}" onclick="{_copy_js}">📋 Copier le rapport</button>'
+            + (
+                # VRAI FICHIER (Rudy 01/12 : « ne permet pas de download le pdf »).
+                # L'ancien bouton ouvrait la fenêtre d'impression : rien ne se
+                # téléchargeait, et un bloqueur de fenêtres le rendait muet.
+                f'<a class="btn-primary btn-lien" download '
+                f'href="/{keyparam}{"&" if keyparam else "?"}rapport_pdf='
+                f'{urllib.parse.quote(str(report_entry.get("client_id") or ""))}" '
+                f'title="Télécharge le rapport complet en fichier PDF">⬇ Télécharger le PDF</a>'
+                if _is_handoff and report_entry.get("client_id") else ""
+            )
+            + f'<button type="button" class="btn-outline" onclick="{_pdf_js}" '
+            f'title="Ouvre la fenêtre d\'impression du navigateur">🖨 Imprimer</button>'
             f'<span class="report-hint">{_hint}</span>'
             '</div>'
             f'{_tips_block}'
@@ -2925,6 +2936,8 @@ def _render(client_filter: str | None = None) -> str:
  button:hover{{opacity:.88}}
  button:disabled{{opacity:.5;cursor:wait}}
  .btn-primary{{background:#26231e;color:#fff}}
+ a.btn-lien{{display:inline-flex;align-items:center;gap:6px;border-radius:9px;padding:10px 16px;font-size:13px;font-weight:600;text-decoration:none;white-space:nowrap}}
+ a.btn-lien:hover{{opacity:.88;text-decoration:none}}
  .btn-outline{{background:#fff;color:#3b6fd4;border:1px solid #cfdcf6}}
  .btn-outline:hover{{background:#edf2fc;opacity:1}}
  .btn-toggle{{background:#e6f0e9;color:#2e7d52;border:1px solid #c2ddcc}}
@@ -3009,7 +3022,7 @@ def _render(client_filter: str | None = None) -> str:
         <select name="client_id" class="report-sel">{_report_opts}</select>
         <button class="btn-primary" type="submit">🤝 Rapport mises en relation</button>
       </form>
-      <div class="action-help">Compte rendu complet des <b>prospects transmis</b> au client choisi : synthèse en tête, puis le détail <b>mois par mois</b> (société, contact, campagne, conversation). Copiable dans un email ou imprimable en <b>PDF</b>.</div>
+      <div class="action-help">Compte rendu complet des <b>prospects transmis</b> au client choisi : synthèse en tête, puis le détail <b>mois par mois</b> (société, contact, campagne, conversation). Il s'affiche juste en dessous, avec un bouton <b>⬇ Télécharger le PDF</b>.</div>
     </div>
     <div class="report-row">
       <form method="POST" action="/{keyparam}" class="report-form"
@@ -3184,8 +3197,36 @@ class handler(BaseHTTPRequestHandler):
         if not kvstore.kv_available():
             self._send(200, "<h2>KV non configurée</h2><p>Connecte une base Vercel KV au projet (voir DEPLOY-VERCEL.md).</p>", html_=True)
             return
+        _pdf_cid = (query.get("rapport_pdf", [None])[0] or "").strip()
+        if _pdf_cid:
+            self._rapport_pdf(_pdf_cid)
+            return
         _cf = query.get("client", [None])[0]
         self._send(200, _render(client_filter=_cf), html_=True)
+
+    def _rapport_pdf(self, cid: str):
+        """Rapport des mises en relation d'un compte, en fichier PDF téléchargé."""
+        try:
+            from src import rapport_pdf
+            clients = kvstore.get_clients() or []
+            client = next((c for c in clients if str(c.get("id") or "") == cid), None)
+            if client is None:
+                self._send(404, "Compte inconnu : rapport non généré.")
+                return
+            recs = [r for r in (kvstore.handoff_records() or [])
+                    if str(r.get("client_id") or "") == cid]
+            data = rapport_pdf.pdf_mises_en_relation(client, recs)
+            nom = rapport_pdf.nom_fichier(client)
+        except Exception as e:  # noqa: BLE001
+            self._send(500, f"Le PDF n'a pas pu être généré : {str(e)[:300]}")
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "application/pdf")
+        self.send_header("Content-Disposition", f'attachment; filename="{nom}"')
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
 
     def do_POST(self):
         query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
