@@ -1355,6 +1355,17 @@ def _render(client_filter: str | None = None) -> str:
     report_card = ""
     if report_entry:
         _resp = str(report_entry.get("response") or "")
+        if report_entry.get("intent") == "handoff_report" and not _resp.strip():
+            _hcid = str(report_entry.get("client_id") or "")
+            try:
+                _hrecs = [x for x in (kvstore.handoff_records() or [])
+                          if str(x.get("client_id") or "") == _hcid]
+                _hrecs.sort(key=lambda x: str(x.get("at") or ""), reverse=True)
+                _resp = _handoff_report_html(
+                    clients_by_id.get(_hcid) or {"id": _hcid, "name": _hcid}, _hrecs)
+            except Exception as _he:  # noqa: BLE001
+                _resp = ("Le rapport n'a pas pu être affiché ici "
+                         f"({str(_he)[:120]}). Le bouton « Télécharger le PDF » reste utilisable.")
         # Nouveau format = HTML (commence par "<div"). Ancien = texte simple → on
         # l'échappe dans un <pre> pour ne pas casser l'affichage.
         if _resp.lstrip().startswith("<"):
@@ -4152,7 +4163,12 @@ class handler(BaseHTTPRequestHandler):
                     "status": f"{len(recs)} mise(s) en relation pour "
                               f"{client.get('name', '')}",
                     "reply": "",
-                    "response": _handoff_report_html(client, recs),
+                    # LE RAPPORT N'EST PLUS STOCKÉ ICI (Rudy 01/12 : « marche pas »).
+                    # Pour 49 fiches il pèse plusieurs centaines de Ko : la base
+                    # refusait l'écriture, en silence, et rien ne s'affichait
+                    # jamais. On ne garde qu'un marqueur ; le rapport est
+                    # reconstruit à l'affichage depuis les fiches archivées.
+                    "response": "",
                     "client_id": client.get("id"),
                 })
         elif action == "monthly_report":

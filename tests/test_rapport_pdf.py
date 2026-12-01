@@ -115,6 +115,31 @@ def test_le_rapport_affiche_propose_le_telechargement():
     assert "🖨 Imprimer" in page
 
 
+def test_le_rapport_n_est_plus_stocke_dans_le_journal_mais_reconstruit():
+    """01/12 : pour 49 fiches, l'écriture du rapport entier dans le journal
+    échouait en silence, et la carte n'apparaissait jamais."""
+    import index
+    from test_render_smoke import _fake_kv
+
+    src = (ROOT / "api" / "index.py").read_text(encoding="utf-8")
+    i = src.index('"intent": "handoff_report",')
+    assert '"response": "",' in src[i:i + 900]
+    assert '"response": _handoff_report_html(client, recs)' not in src
+
+    acts = [{"at": NOW.isoformat(), "from": "(rapport)", "subject": "🤝 Mises en relation — Deuxieme Espace",
+             "intent": "handoff_report", "status": "6", "reply": "", "response": "", "client_id": "cli2"}]
+    fake = _fake_kv(acts)
+    fake.handoff_records = lambda *a, **k: _fiches()
+    vrai = index.kvstore
+    index.kvstore = fake
+    try:
+        page = index._render()
+    finally:
+        index.kvstore = vrai
+    assert 'id="reportHtml"' in page and "6 prospect(s) transmis" in page
+    assert "rapport_pdf=cli2" in page
+
+
 if __name__ == "__main__":
     from tests._runner import main as _main
     _main(globals())
