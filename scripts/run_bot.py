@@ -292,6 +292,34 @@ def _date_relance(valeur: str | None, maintenant: datetime) -> str | None:
 # un message long met des heures à s'écrire. Réglables sans redéploiement.
 _AUTO_MIN_CHARS = int(os.environ.get("AUTO_REPLY_MIN_CHARS", "400"))
 _AUTO_MAX_DELAY_S = float(os.environ.get("AUTO_REPLY_MAX_DELAY_S", "300"))
+# RÉPONSE INSTANTANÉE (Rudy 01/12, cas d'une agence : « I am no longer working
+# at …, please contact … + cc … », arrivé TROIS SECONDES après notre envoi).
+# Remonté en alerte « demande d'infos » : trop court pour la règle du délai
+# (206 caractères, elle en exige 400) et tourné autrement que les formules de
+# départ connues (« no longer workING at »). Sixième rattrapage de vocabulaire
+# évité : en moins de trente secondes, personne n'a reçu, ouvert, lu et
+# répondu à un email qu'il n'attendait pas. C'est une machine, quelle que soit
+# la longueur. On ne l'applique qu'à la PREMIÈRE réponse du fil : au milieu
+# d'un échange en direct, un humain peut très bien répondre en vingt secondes.
+_AUTO_INSTANT_S = float(os.environ.get("AUTO_REPLY_INSTANT_S", "30"))
+
+
+def _reponse_instantanee(thread, reply) -> float | None:
+    """Délai (secondes) si `reply` est la première réponse du fil et suit notre
+    dernier envoi de moins de _AUTO_INSTANT_S ; None sinon."""
+    try:
+        fil = list(thread or [])
+        if any(m.type == "Reply" and m.created_at < reply.created_at
+               and m.message_id != reply.message_id for m in fil):
+            return None
+        envois = [m.created_at for m in fil
+                  if m.type in ("Sent", "SentManual") and m.created_at <= reply.created_at]
+        if not envois:
+            return None
+        delai = (reply.created_at - max(envois)).total_seconds()
+        return delai if 0 <= delai <= _AUTO_INSTANT_S else None
+    except Exception:  # noqa: BLE001
+        return None
 
 # PORTE OUVERTE (Rudy 13/10) : le prospect propose, demande ou questionne — il
 # attend une suite. Sert à filtrer les « Interested » de ManyReach, dont le
@@ -1375,6 +1403,9 @@ def main() -> int:
                     _silence = "changement d'adresse / départ"
                 elif _new_addr:
                     _silence = f"nouvelle adresse annoncée ({_new_addr})"
+                elif _reponse_instantanee(thread, reply) is not None:
+                    _silence = (f"répondeur automatique (réponse "
+                                f"{int(_reponse_instantanee(thread, reply))} s après notre envoi)")
                 else:
                     try:
                         _prev_sent = [m for m in (thread or [])
