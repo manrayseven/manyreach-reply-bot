@@ -48,6 +48,19 @@ INTENT_PROSPECT_UPDATE: dict[str, tuple[str | None, bool | None, list[str]]] = {
     "ack_only":                        (None,             None,  ["bot:ack-only"]),
 }
 
+# STATUTS QUE SEUL RUDY POSE. Le bot ne doit plus rien y changer : un client
+# gagné qui écrit « pouvez-vous me rappeler ? » redevenait « Interested », donc
+# relançable par Lead Finder (consigne du 11/11 : Won n'est relancé nulle part).
+# Un rendez-vous calé ou passé se pilote aussi à la main. Seules une demande
+# d'arrêt et l'hostilité passent outre.
+STATUTS_RUDY = frozenset({"Won", "MeetingBooked", "MeetingCompleted"})
+
+
+def suivi_par_rudy(prospect: Prospect | None) -> bool:
+    """True si le prospect porte un statut que Rudy pilote lui-même."""
+    return prospect is not None and prospect.sending_status in STATUTS_RUDY
+
+
 # Intents eligible for auto-send.
 # Phase 1 strategy: REVIEW EVERYTHING. The goal of the first weeks is for Rudy
 # to validate draft quality on 50-100 real cases. Once trust is established,
@@ -240,7 +253,9 @@ def plan_actions(
     if prospect is not None:
         # Only PATCH the prospect status when the mapping actually specifies one.
         # (bounce_or_auto uses None/None → tag only, never change status.)
-        if sending_status is not None or sending_active is not None:
+        protege = (suivi_par_rudy(prospect)
+                   and intent not in ("unsubscribe", "hostile"))
+        if not protege and (sending_status is not None or sending_active is not None):
             plan.actions.append(
                 PlannedAction(
                     kind="update_prospect",

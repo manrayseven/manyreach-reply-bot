@@ -50,6 +50,9 @@ ANNULEE = "annulee"
 DELAI = timedelta(hours=36)
 HEURE_DEBUT, HEURE_FIN = 9, 19   # fenêtre d'envoi, heure de Paris
 ESSAIS_MAX = 3
+PAUSE_ECHEC = timedelta(minutes=30)
+# Jamais recontactés, même pour une maquette demandée avant (désinscription).
+STATUTS_STOP = ("Unsub", "Hostile", "Blacklisted")
 
 # ── Le message (texte de Rudy, 30/11, mot pour mot) ─────────────────────────
 MESSAGE = """Bonjour,
@@ -292,6 +295,12 @@ def dues_possibles(fiches: list[dict], maintenant: datetime | None = None) -> li
             continue
         if f.get("etat") != PRETE:
             continue
+        # Échec récent : on laisse passer PAUSE_ECHEC, sinon chaque passage du
+        # cron (toutes les 5 min) lui serait consacré et plus aucune réponse de
+        # prospect ne serait traitée.
+        pause = depuis_iso(f.get("pause_jusqua"))
+        if pause is not None and pause > now:
+            continue
         e = depuis_iso(f.get("echeance"))
         verifie = depuis_iso(f.get("echeance_vue_le"))
         if e is None or e <= now or verifie is None or now - verifie >= timedelta(hours=2):
@@ -322,6 +331,13 @@ def traiter(f: dict, client: Any, maintenant: datetime | None = None,
             ecrire(em, {"etat": ECHEC, "erreur": "prospect introuvable dans ManyReach"})
             return "introuvable"
         pid = p.prospect_id
+    else:
+        # L'état peut avoir changé depuis le clic : on relit la fiche.
+        p = client.get_prospect(int(pid))
+    if getattr(p, "sending_status", "") in STATUTS_STOP:
+        ecrire(em, {"etat": ANNULEE, "annulee_le": now.isoformat(),
+                    "erreur": "le prospect s'est désinscrit : rien n'est envoyé"})
+        return "désinscrit"
     fil = sorted(client.get_prospect_thread(int(pid)), key=lambda m: m.created_at)
     reponses = [m for m in fil if m.type == "Reply"]
     if not reponses:
@@ -350,7 +366,8 @@ def traiter(f: dict, client: Any, maintenant: datetime | None = None,
     try:
         client.send_reply(derniere.message_id, corps_html(f["lien"], bool(f.get("prix"))))
     except Exception as exc:  # noqa: BLE001
-        ecrire(em, {"etat": PRETE, "erreur": f"envoi échoué : {str(exc)[:160]}"})
+        ecrire(em, {"etat": PRETE, "erreur": f"envoi échoué : {str(exc)[:160]}",
+                    "pause_jusqua": (now + PAUSE_ECHEC).isoformat()})
         return "échec envoi"
     ecrire(em, {"etat": ENVOYEE, "envoyee_le": now.isoformat(), "erreur": ""})
     return "envoyée"
@@ -368,4 +385,6 @@ def envoyer_dues(client: Any, budget_s: float = 20.0) -> dict:
             bilan[f["email"]] = traiter(f, client)
         except Exception as exc:  # noqa: BLE001
             bilan[f["email"]] = f"erreur: {str(exc)[:120]}"
+            maj(f["email"], {"erreur": str(exc)[:160], "pause_jusqua":
+                             (datetime.now(timezone.utc) + PAUSE_ECHEC).isoformat()})
     return bilan

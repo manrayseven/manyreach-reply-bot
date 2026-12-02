@@ -77,6 +77,9 @@ class _Client:
     def get_prospect_thread(self, _pid):
         return list(self.fil)
 
+    def get_prospect(self, _pid):
+        return None
+
     def find_prospect_by_email(self, _em):
         return None
 

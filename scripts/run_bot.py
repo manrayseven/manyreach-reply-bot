@@ -49,6 +49,7 @@ from src.actions import (  # noqa: E402
     execute_plan,
     plan_actions,
     plan_mailinblack_actions,
+    suivi_par_rudy,
 )
 from src.classifier import Classifier, _strip_html, _trim_quoted_history, is_stop_signal  # noqa: E402
 from src.conversation import build_history  # noqa: E402
@@ -646,7 +647,9 @@ def main() -> int:
     # fourre-tout, pas de modèle dédié → on crée le compte manquant (Rudy 29/09,
     # ajout de Laeris). Bloc séparé : un échec ici ne doit pas vider clients_list.
     try:
-        if kvstore is not None and kvstore.kv_available():
+        if (kvstore is not None and kvstore.kv_available()
+                # Comptes illisibles (coupure) : surtout ne pas les recréer.
+                and not kvstore.illisible(kvstore.CLIENTS_KEY)):
             from src.manyreach import workspace_api_keys as _wak
             clients_list, _new_clients = _clients.ensure_space_clients(
                 clients_list, _wak().keys()
@@ -1224,6 +1227,7 @@ def main() -> int:
                     return
 
                 previous_sent_text = ""
+                fil_illisible = False
                 if prospect is not None:
                     try:
                         thread = mr.get_prospect_thread(prospect.prospect_id)
@@ -1236,6 +1240,12 @@ def main() -> int:
                             last_sent = (prior or sent_msgs)[-1]
                             previous_sent_text = _trim_quoted_history(_strip_html(last_sent.body), 1500)
                     except Exception as e:
+                        # FIL ILLISIBLE != FIL VIDE (même leçon que le 12-13/11).
+                        # Sans le fil, tous les garde-fous sont aveugles : « Rudy a
+                        # déjà répondu », clôture déjà envoyée, plafond d'envois.
+                        # Une alerte peut remonter, mais aucune réponse ne part
+                        # (voir le test de fil_illisible avant la rédaction).
+                        fil_illisible = True
                         print(f"  !! get_prospect_thread failed: {e}")
 
                 # === ROUTAGE MULTI-CLIENTS ===
@@ -1835,12 +1845,18 @@ def main() -> int:
                             reply.from_email, (prospect.email if prospect else ""))
                     except Exception:  # noqa: BLE001
                         _already_alerted = False
+                # STATUT POSÉ PAR RUDY (client gagné, rendez-vous calé ou passé) :
+                # il pilote ce fil à la main, jamais de réponse type.
+                _a_la_main = (suivi_par_rudy(prospect)
+                              and classification.intent not in ALWAYS_SILENT)
                 if (
-                    (is_lead_in_progress(prospect) or _already_alerted)
+                    (is_lead_in_progress(prospect) or _already_alerted or _a_la_main)
                     and classification.intent not in ALERT_ONLY
                     and classification.intent not in ("unsubscribe", "hostile")
                 ):
-                    _why = "tag bot" if is_lead_in_progress(prospect) else "alerte déjà levée"
+                    _why = ("tag bot" if is_lead_in_progress(prospect) else
+                            "alerte déjà levée" if _already_alerted else
+                            f"statut {prospect.sending_status} posé par Rudy")
                     print(f"  ⚠️ Piste en cours ({_why}) : {classification.intent} → ALERTE")
                     classification = _dc_replace(
                         classification, intent="ask_more_info",
@@ -1943,7 +1959,10 @@ def main() -> int:
                 # → on N'envoie PAS de réponse (sinon on raconte n'importe quoi)
                 # → on remonte une ALERTE au dashboard pour que Rudy aille booker
                 # → on marque traité (sinon retraitement infini)
-                if classification.prospect_offers_calendar:
+                # Une demande d'arrêt passe avant : « STOP » suivi d'une signature
+                # Calendly doit désinscrire, pas devenir une alerte.
+                if (classification.prospect_offers_calendar
+                        and classification.intent not in ("unsubscribe", "hostile")):
                     print("  >> Prospect partage SON calendrier → alerte dashboard, pas de réponse auto")
                     log_entry["intent"] = "interested_warm_calendar_shared"
                     log_entry["confidence"] = classification.confidence
@@ -1965,6 +1984,9 @@ def main() -> int:
                             "reply": _trim_quoted_history(_strip_html(reply.body))[:2000],
                             "response": "(aucune — Rudy doit aller sur le calendrier du prospect)",
                         })
+                        # Verrou alerte / réponse auto, comme les autres alertes.
+                        kvstore.mark_alerted(
+                            reply.from_email, (prospect.email if prospect else ""))
                     if not dry_run:
                         _mark_done(reply.message_id)
                     processed_count += 1
@@ -2196,6 +2218,16 @@ def main() -> int:
                         })
                     if not dry_run:
                         _mark_done(reply.message_id)
+                    skipped_count += 1
+                    return
+
+                # === FIL ILLISIBLE : on n'écrit pas à l'aveugle, on reporte ===
+                # Non marqué traité : le passage suivant relira le fil.
+                if fil_illisible:
+                    print("  >> Fil illisible — aucun envoi, reporté au prochain passage")
+                    log_entry["intent"] = "deferred_lookup_failed"
+                    log_entry["actions"] = ["reporte : fil illisible"]
+                    logf.write(json.dumps(log_entry, ensure_ascii=False) + "\n")
                     skipped_count += 1
                     return
 
@@ -2515,14 +2547,14 @@ def main() -> int:
                 _send_missing = _intended and not _sent_ok and not _already
                 _give_up = False
                 if _send_missing and kvstore and kvstore.kv_available():
-                    _k = f"sendretry:{reply.message_id}"
+                    _cle_retry = f"sendretry:{reply.message_id}"
                     try:
-                        _tries = int(kvstore.cache_get(_k) or 0)
+                        _tries = int(kvstore.cache_get(_cle_retry) or 0)
                     except (TypeError, ValueError):
                         _tries = 0
                     if _tries < 3:
                         try:
-                            kvstore.cache_set(_k, str(_tries + 1), 6 * 3600)
+                            kvstore.cache_set(_cle_retry, str(_tries + 1), 6 * 3600)
                         except Exception:  # noqa: BLE001
                             pass
                         print(f"  >> Envoi non abouti (tentative {_tries + 1}/3) — on NE marque PAS traité, retry au prochain run")

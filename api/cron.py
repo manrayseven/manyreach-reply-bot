@@ -71,7 +71,8 @@ def _bumps_due() -> bool:
     """
     try:
         from src import kvstore
-        if not kvstore.kv_available():
+        # Bot mis en pause au tableau de bord : aucune relance ne part non plus.
+        if not kvstore.kv_available() or not kvstore.is_enabled():
             return False
         from datetime import datetime, timezone
         at = (kvstore.get_bump_run() or {}).get("at")
@@ -88,7 +89,9 @@ def _maquettes_dues() -> bool:
     """Une maquette prete attend son envoi (bouton « Envoyer maquette », 30/11).
     Lecture KV seule, sans appel ManyReach : ne coute rien quand la file est vide."""
     try:
-        from src import maquettes
+        from src import kvstore, maquettes
+        if not kvstore.is_enabled():   # bot en pause : rien ne part
+            return False
         return bool(maquettes.dues_possibles(maquettes.toutes()))
     except Exception:  # noqa: BLE001
         return False

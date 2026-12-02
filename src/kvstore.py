@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from typing import Any
 
 import httpx
@@ -46,11 +47,36 @@ LAST_RUN_KEY = "bot:last_run"
 MAX_LOG_ENTRIES = 500
 
 
+# ÉCHEC DE LECTURE ≠ CLÉ ABSENTE. `_cmd` rend None dans les deux cas : une
+# coupure d'une seconde passait pour « aucun compte client », et l'appelant
+# réécrivait aussitôt une liste vide ou le seul compte par défaut par-dessus les
+# vraies fiches. Chaque fil garde donc la trace du résultat de sa dernière
+# commande (`erreur`) et des clés qu'il n'a pas pu lire (`illisibles`).
+_ETAT = threading.local()
+
+
 def kv_available() -> bool:
     return bool(_URL and _TOKEN)
 
 
+def _noter_lecture(cle: str, lisible: bool) -> None:
+    illisibles = getattr(_ETAT, "illisibles", None)
+    if illisibles is None:
+        illisibles = _ETAT.illisibles = set()
+    if lisible:
+        illisibles.discard(cle)
+    else:
+        illisibles.add(cle)
+
+
+def illisible(cle: str) -> bool:
+    """True si la dernière lecture de cette clé, dans ce fil, a échoué : il ne
+    faut alors surtout pas l'écraser avec ce qu'on croit y avoir lu."""
+    return cle in (getattr(_ETAT, "illisibles", None) or ())
+
+
 def _cmd(*args: Any) -> Any:
+    _ETAT.erreur = False
     if not kv_available():
         return None
     try:
@@ -63,6 +89,7 @@ def _cmd(*args: Any) -> Any:
         resp.raise_for_status()
         return resp.json().get("result")
     except Exception:
+        _ETAT.erreur = True
         return None
 
 
@@ -225,15 +252,20 @@ def cache_set(key: str, value: str, ttl_seconds: int = 1800) -> None:
 
 def get_settings_overrides() -> dict:
     raw = _cmd("GET", SETTINGS_KEY)
+    _noter_lecture(SETTINGS_KEY, not getattr(_ETAT, "erreur", False))
     if not raw:
         return {}
     try:
         return json.loads(raw)
     except (json.JSONDecodeError, TypeError):
+        _noter_lecture(SETTINGS_KEY, False)
         return {}
 
 
 def set_settings_overrides(overrides: dict) -> None:
+    if illisible(SETTINGS_KEY):
+        print("  !! réglages illisibles à l'instant : rien n'est réécrit")
+        return
     _cmd("SET", SETTINGS_KEY, json.dumps(overrides, ensure_ascii=False))
 
 
@@ -243,16 +275,21 @@ CLIENTS_KEY = "bot:clients"
 def get_clients() -> list[dict]:
     """Liste des comptes clients (multi-clients). [] si non configuré/KV indispo."""
     raw = _cmd("GET", CLIENTS_KEY)
+    _noter_lecture(CLIENTS_KEY, not getattr(_ETAT, "erreur", False))
     if not raw:
         return []
     try:
         data = json.loads(raw)
         return data if isinstance(data, list) else []
     except (json.JSONDecodeError, TypeError):
+        _noter_lecture(CLIENTS_KEY, False)
         return []
 
 
 def set_clients(clients: list[dict]) -> None:
+    if illisible(CLIENTS_KEY):
+        print("  !! comptes illisibles à l'instant : rien n'est réécrit")
+        return
     _cmd("SET", CLIENTS_KEY, json.dumps(clients, ensure_ascii=False))
 
 
