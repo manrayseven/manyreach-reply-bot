@@ -27,7 +27,21 @@ def _check_key(query: dict) -> bool:
     key = os.environ.get("DASHBOARD_KEY")
     if not key:
         return True  # pas de protection configurée
-    return query.get("key", [""])[0] == key
+    # Comparaison à temps constant : `==` s'arrête au premier caractère faux,
+    # ce qui laisse deviner la clé caractère par caractère en mesurant le délai.
+    import hmac
+    return hmac.compare_digest(
+        query.get("key", [""])[0].encode("utf-8"), key.encode("utf-8"))
+
+
+def _js(valeur) -> str:
+    """Valeur injectée comme chaîne JavaScript DANS un attribut HTML (onclick,
+    onsubmit). html.escape seul ne suffit pas : le navigateur décode `&#x27;`
+    en apostrophe AVANT d'exécuter le script, donc une adresse comme
+    o'brien@x.fr cassait la chaîne (confirmation jamais affichée), et une
+    adresse forgée pouvait y glisser du code. On écrit donc un littéral JSON
+    (guillemets doubles, tout échappé), puis on l'échappe pour l'attribut."""
+    return html.escape(json.dumps(str(valeur if valeur is not None else ""), ensure_ascii=True))
 
 
 _INTENT_FR = {
@@ -1788,6 +1802,7 @@ def _render(client_filter: str | None = None) -> str:
             # côté serveur par conversation) via un POST en arrière-plan (pas de
             # rechargement → l'email reste affiché pour la copie).
             _cid_js = html.escape(str(_client.get("id") or ""))
+            _cid_jsq = _js(_client.get("id") or "")   # le même, en chaîne JS
             # COMPTAGE DES TRANSFERTS : avant, seul le clic '🤝 Mettre en relation'
             # comptait. Rudy ouvre souvent directement 'Email de transfert', copie et
             # envoie -> le transfert n'etait JAMAIS compte (bilan : 7 transmis au lieu
@@ -1796,16 +1811,16 @@ def _render(client_filter: str | None = None) -> str:
             _track_ho = (
                 f"try{{fetch('/{keyparam}',{{method:'POST',headers:{{'Content-Type':"
                 f"'application/x-www-form-urlencoded'}},body:'action=mark_handoff&client_id='"
-                f"+encodeURIComponent('{_cid_js}')+'&prospect_email='"
-                f"+encodeURIComponent('{html.escape(prospect_email)}')+'&alert_id='"
-                f"+encodeURIComponent('{alert_id}')}});}}catch(e){{}}"
+                f"+encodeURIComponent({_cid_jsq})+'&prospect_email='"
+                f"+encodeURIComponent({_js(prospect_email)})+'&alert_id='"
+                f"+encodeURIComponent({_js(raw_alert_id)})}});}}catch(e){{}}"
             )
             _open_ho = (
                 "var d=this.closest('.alert-row').querySelector('.handoff');if(d){d.open=true;}"
                 f"try{{fetch('/{keyparam}',{{method:'POST',headers:{{'Content-Type':'application/x-www-form-urlencoded'}},"
-                f"body:'action=mark_handoff&client_id='+encodeURIComponent('{_cid_js}')"
-                f"+'&prospect_email='+encodeURIComponent('{html.escape(prospect_email)}')"
-                f"+'&alert_id='+encodeURIComponent('{alert_id}')}});}}catch(e){{}}"
+                f"body:'action=mark_handoff&client_id='+encodeURIComponent({_cid_jsq})"
+                f"+'&prospect_email='+encodeURIComponent({_js(prospect_email)})"
+                f"+'&alert_id='+encodeURIComponent({_js(raw_alert_id)})}});}}catch(e){{}}"
                 "return false;"
             )
             _dest_title = (html.escape(_contact_email) if _contact_email
@@ -1856,7 +1871,7 @@ def _render(client_filter: str | None = None) -> str:
         )
         ai_close_btn = (
             f'<form method="POST" action="/{keyparam}" style="display:inline" '
-            f'onsubmit="if(!confirm(\'{_ai_confirm}\'))return false;'
+            f'onsubmit="if(!confirm({_js(_ai_confirm)}))return false;'
             f'var b=this.querySelector(\'button\');b.disabled=true;b.innerHTML=\'⏳ IA…\';return true;">'
             f'<input type="hidden" name="action" value="ai_close">'
             f'<input type="hidden" name="prospect_id" value="{html.escape(str(a.get("prospect_id") or ""))}">'
@@ -1867,6 +1882,11 @@ def _render(client_filter: str | None = None) -> str:
             f'et l\'envoie dans le fil ManyReach, puis retire l\'alerte">🤖 Réponse auto</button>'
             f'</form>'
         )
+        # JAMAIS DANS UN ESPACE : l'action « ai_close » ne connaît que le compte
+        # principal. Cliquée sur une piste de Laeris ou Cmaclim, elle cherchait
+        # l'adresse dans Webmarketing Conseil et pouvait répondre à l'homonyme.
+        if str(_eff_client_id(a) or "") in _ws_ids:
+            ai_close_btn = ""
         # ENVOYER MAQUETTE (Rudy 30/11) : le PC fabrique la maquette d'après le
         # fil, la publie sur WordPress, et le cron l'envoie 36 h après la
         # dernière réponse du prospect. Le clic ferme la discussion ici.
@@ -1884,7 +1904,7 @@ def _render(client_filter: str | None = None) -> str:
                                f"36 h après sa dernière réponse ? La discussion sera fermée ici.").replace("'", "’")
                 maquette_btn = (
                     f'<form method="POST" action="/{keyparam}" style="display:inline" '
-                    f'onsubmit="if(!confirm(\'{html.escape(_mq_confirm)}\'))return false;'
+                    f'onsubmit="if(!confirm({_js(_mq_confirm)}))return false;'
                     f'this.querySelector(\'button\').disabled=true;return true;">'
                     f'<input type="hidden" name="action" value="demande_maquette">'
                     f'<input type="hidden" name="email" value="{html.escape(prospect_email)}">'
@@ -2629,7 +2649,7 @@ def _render(client_filter: str | None = None) -> str:
         )
         del_btn = "" if is_new else (
             f'<button type="submit" name="action" value="delete_client" class="cdel" '
-            f'onclick="return confirm(\'{html.escape(_del_confirm)}\')">🗑 Supprimer ce compte</button>'
+            f'onclick="return confirm({_js(_del_confirm)})">🗑 Supprimer ce compte</button>'
         )
         # Bloc "réponses" : pour le compte MOI, note qu'il est optionnel (voix déjà
         # configurée). Pour un client tiers, ces champs pilotent la réponse.

@@ -3,7 +3,7 @@
 # ============================================================
 # Lance-le avec ta cle API en variable d'env :
 #
-#   $env:MANYREACH_API_KEY = "4976089a-8faf-45e3-9811-212fef8fb493"
+#   $env:MANYREACH_API_KEY = "ta_cle"
 #   .\explore_api.ps1
 #
 # Aucun mail n'est envoye, c'est read-only (GET seulement).

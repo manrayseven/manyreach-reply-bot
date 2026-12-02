@@ -2,8 +2,10 @@
 comme déjà traité (stoppe immédiatement un loop de duplicate sends).
 
 Usage : GET /api/admin?action=mark_orphan&email=foo@bar.com
+        avec l'en-tête Authorization: Bearer <CRON_SECRET>
 """
 from http.server import BaseHTTPRequestHandler
+import hmac
 import json
 import os
 import sys
@@ -19,6 +21,18 @@ from src import kvstore  # noqa: E402
 class handler(BaseHTTPRequestHandler):
     def do_GET(self):
         query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        # Même secret que /api/cron. L'adresse de cette route est lisible dans un
+        # dépôt public : sans contrôle, n'importe qui pouvait marquer une adresse
+        # « orpheline » et remplir la base.
+        secret = os.environ.get("CRON_SECRET")
+        if secret and not hmac.compare_digest(
+                self.headers.get("Authorization", "").encode("utf-8"),
+                f"Bearer {secret}".encode("utf-8")):
+            self.send_response(401)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"ok": false, "error": "unauthorized"}')
+            return
         action = query.get("action", [""])[0]
         result: dict = {"ok": True, "action": action}
 
