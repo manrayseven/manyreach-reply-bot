@@ -20,3 +20,6 @@ explore_output*.txt
 *.bat
 *.ps1
 .git/
+
+# Exports et rapports (dont senders_export.csv = mots de passe des boîtes) — inutiles au runtime
+*.csv

@@ -24,6 +24,7 @@ import yaml  # noqa: E402
 from dotenv import load_dotenv  # noqa: E402
 
 from src import agenda, relances  # noqa: E402
+from src.actions import suivi_par_rudy  # noqa: E402
 from src.bumps import build_promise_body  # noqa: E402
 from src import kvstore  # noqa: E402
 from src.manyreach import ManyReachClient, ManyReachError  # noqa: E402
@@ -219,6 +220,13 @@ def main() -> int:
                 continue
             seen.add(email)
             due = str(rdv.get("le", "9999")) <= aujourdhui
+            # ESPACE CLIENT (revue du 02/12) : la fiche vit dans le compte du
+            # client, pas dans le compte principal. La lire ici avec la cle
+            # principale, c'etait la declarer « introuvable » et la supprimer,
+            # ou pire tomber sur un homonyme et lui ecrire. Les reponses
+            # automatiques sont coupees dans les espaces : on n'y touche pas.
+            if rdv.get("espace"):
+                continue
             # L'identifiant de fiche est note a la programmation : un appel de
             # moins. Les entrees ajoutees a la main ne l'ont pas.
             prospect = None
@@ -229,9 +237,14 @@ def main() -> int:
                 if getattr(_e, "status", None) == 429:
                     print("  >> Quota ManyReach atteint — agenda reporte")
                     break
-                prospect = None
-            except Exception:  # noqa: BLE001
-                prospect = None
+                # PANNE DE LECTURE (revue du 02/12) : avant, on concluait
+                # « fiche introuvable » et la relance promise etait supprimee.
+                # Une panne n'est pas une absence : on garde, on reessaiera.
+                print(f"  !! {email} : fiche illisible ({str(_e)[:70]}) — relance gardee")
+                continue
+            except Exception as _e:  # noqa: BLE001
+                print(f"  !! {email} : fiche illisible ({str(_e)[:70]}) — relance gardee")
+                continue
             if not prospect:
                 if due:
                     print(f"- {email} : fiche introuvable — relance programmee retiree")
@@ -239,10 +252,13 @@ def main() -> int:
                         kvstore.drop_relance(email)
                 continue
             # Statut terminal : meme lecture qu'ailleurs dans le bot.
+            # Le statut est dans `sendingStatus` (verifie le 03/12 sur de vraies
+            # fiches Won) ; l'ancien test lisait `confirmedStatus`, absent de la
+            # fiche : un client Won recevait sa relance programmee. Les statuts
+            # que Rudy pilote lui-meme (Won, rendez-vous) passent aussi la main.
             statut = str(prospect.sending_status or "")
-            confirme = str((prospect.raw or {}).get("confirmedStatus") or "")
-            if statut in ("Unsub", "Hostile", "Bounced") or confirme in ("NotInterested", "Won"):
-                print(f"- {email} : statut {statut or confirme} — relance programmee retiree")
+            if statut in ("Unsub", "Hostile", "Bounced", "NotInterested") or suivi_par_rudy(prospect):
+                print(f"- {email} : statut {statut} — relance programmee retiree")
                 if not dry_run:
                     kvstore.drop_relance(email)
                 n_annulees += 1
@@ -298,6 +314,19 @@ def main() -> int:
             # la fenetre d'envoi du bot (7 j/7) est faite pour REPONDRE vite,
             # pas pour relancer. Une echeance qui tombe un week-end attend lundi.
             if not _jour_ouvre:
+                continue
+            # « TRES LONG TERME » (Rudy 01/12) : etiquette posee a la main. Une
+            # seule relance, six mois plus tard, envoyee par Lead Finder. La
+            # relance programmee ici est donc retiree.
+            _tlt = mr.est_tres_long_terme(prospect.prospect_id)
+            if _tlt is None:
+                print(f"- {email} : etiquettes illisibles — relance programmee gardee pour le prochain passage")
+                continue
+            if _tlt:
+                print(f"- {email} : etiquette « tres long terme » — relance programmee retiree")
+                if not dry_run:
+                    kvstore.drop_relance(email)
+                n_annulees += 1
                 continue
             # L'echeance est la, et rien ne s'y oppose : on tient parole.
             if (deja_aujourdhui + n_bumped) >= plafond and not dry_run:
@@ -492,6 +521,10 @@ def main() -> int:
                 (m for m in sorted(thread, key=lambda x: x.created_at, reverse=True)
                  if m.type == "Reply"), None)
             if not last_reply:
+                continue
+            # Meme regle pour les relances de rendez-vous et de proposition.
+            if mr.est_tres_long_terme(prospect.prospect_id) is not False:
+                print(f"  . {email} [{_statut}] : etiquette « tres long terme » ou illisible — pas de relance du bot")
                 continue
             print(f"- {email} [{_statut}] → relance {decision.motif} "
                   f"#{decision.numero} ({decision.raison})")

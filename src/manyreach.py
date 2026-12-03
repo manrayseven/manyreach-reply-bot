@@ -515,6 +515,33 @@ class ManyReachClient:
     def remove_prospect_tag(self, prospect_id: int, tag_id: int) -> None:
         self._request("DELETE", f"/prospects/{prospect_id}/tags/{tag_id}")
 
+    def prospect_tag_titles(self, prospect_id: int) -> list[str]:
+        """Les étiquettes posées sur une fiche — GET /prospects/{id}/tags."""
+        data = self._request("GET", f"/prospects/{prospect_id}/tags")
+        items = (data or {}).get("items", []) if isinstance(data, dict) else (data or [])
+        return [str(i.get("title") or "") for i in items if isinstance(i, dict)]
+
+    def est_tres_long_terme(self, prospect_id: int) -> bool | None:
+        """Vrai si la fiche porte l'étiquette « très long terme » (Rudy 01/12).
+
+        Ces prospects ne reçoivent qu'UNE relance, six mois plus tard, et c'est
+        Lead Finder qui l'envoie (scripts/relancer-engagements.ts). Le bot ne
+        les relance donc jamais lui-même.
+
+        None = étiquettes illisibles. L'appelant doit alors s'abstenir
+        d'envoyer (revue du 02/12 : répondre « non » laissait partir la
+        relance qu'on voulait justement empêcher).
+        """
+        import unicodedata as _u
+        try:
+            for titre in self.prospect_tag_titles(prospect_id):
+                nu = "".join(c for c in _u.normalize("NFD", titre) if not _u.combining(c)).lower()
+                if re.search(r"tres[ _-]*long[ _-]*terme", nu):
+                    return True
+        except Exception:  # noqa: BLE001
+            return None
+        return False
+
     # ----- Blacklist (unsubscribe / suppression) -----
 
     def blacklist_emails(self, emails: list[str]) -> dict:

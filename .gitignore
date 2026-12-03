@@ -52,3 +52,6 @@ desktop.ini
 .vercel
 .env*.local
 .env.vercel.tmp
+
+# Identifiants des boîtes d'envoi (mots de passe IMAP/SMTP) — JAMAIS commit
+senders_export.csv
