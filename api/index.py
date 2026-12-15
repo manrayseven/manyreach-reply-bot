@@ -2305,32 +2305,38 @@ def _render(client_filter: str | None = None) -> str:
         filt = html.escape(str(a.get("challenge_filter") or "MailInBlack"))
         vurl = str(a.get("validation_url") or "").strip()
         chal_id = html.escape(f"{a.get('at', '')}|{(a.get('from') or '').lower()}")
+        # 📨 Ouvrir l'email : TOUJOURS présent (Rudy 15/12) — chaque email qui
+        # demande une validation manuelle doit s'ouvrir en un clic. L'API
+        # ManyReach supprime presque toujours le lien de validation : on ouvre
+        # l'email du filtre dans l'Unibox (même format de lien que les alertes).
+        # Les boîtes d'envoi sont chez OVH, pas Gmail : un deep-link Gmail ne
+        # mène nulle part.
+        _camp = a.get("campaign_id") or a.get("campaignId") or ""
+        _scope = f"&campaign={_camp}&type=campaign" if _camp else "&campaign=&type="
+        _mr = (
+            f"https://app.manyreach.com/e/inbox?sender=-1&status=&leadstatus=&autostatus=&list=-1"
+            f"&search=from:{urllib.parse.quote(_frm_raw)}{_scope}"
+            f"&activestatus=&pagesize=25&currentpage=1&o={_mr_org_for(a)}"
+        )
+        action_html = (
+            f'<a class="sent-mr" style="background:#a855f7;color:#fff;border-radius:6px;'
+            f'padding:4px 12px;font-size:12px;font-weight:600;text-decoration:none" '
+            f'href="{html.escape(_mr)}" target="_blank" rel="noopener" '
+            f'title="Ouvre l\'email de {frm} dans ManyReach — clique le lien de validation '
+            f'dans cet email (boîte qui a reçu le challenge : {dest}).">'
+            f'📨 Ouvrir l\'email</a>'
+        )
         if vurl and vurl.lower().startswith(("http://", "https://")):
-            action_html = (
-                f'<a class="sent-mr" style="background:#a855f7;color:#fff;border-radius:6px;'
-                f'padding:4px 12px;font-size:12px;font-weight:600;text-decoration:none" '
+            # Rare : le lien de validation a survécu → validation directe en plus.
+            action_html += (
+                f'<a class="sent-mr" style="background:#fff;color:#a855f7;border:1px solid #a855f7;'
+                f'border-radius:6px;padding:3px 11px;font-size:12px;font-weight:600;text-decoration:none" '
                 f'href="{html.escape(vurl)}" target="_blank" rel="noopener" '
-                f'title="Ouvre la page de validation du filtre — passe le captcha et ton email est délivré">'
+                f'title="Ouvre directement la page de validation du filtre — passe le captcha et ton email est délivré">'
                 f'🔓 Valider</a>'
             )
-        else:
-            # L'API ManyReach supprime le lien de validation : on ouvre l'email du
-            # filtre dans l'Unibox (même format de lien que les alertes). Les boîtes
-            # d'envoi sont chez OVH, pas Gmail : un deep-link Gmail ne mène nulle part.
-            _camp = a.get("campaign_id") or a.get("campaignId") or ""
-            _scope = f"&campaign={_camp}&type=campaign" if _camp else "&campaign=&type="
-            _mr = (
-                f"https://app.manyreach.com/e/inbox?sender=-1&status=&leadstatus=&autostatus=&list=-1"
-                f"&search=from:{urllib.parse.quote(_frm_raw)}{_scope}"
-                f"&activestatus=&pagesize=25&currentpage=1&o={_mr_org_for(a)}"
-            )
-            action_html = (
-                f'<a class="sent-mr" style="background:#a855f7;color:#fff;border-radius:6px;'
-                f'padding:4px 12px;font-size:12px;font-weight:600;text-decoration:none" '
-                f'href="{html.escape(_mr)}" target="_blank" rel="noopener" '
-                f'title="Ouvre l\'email de {frm} dans ManyReach — clique le lien de validation '
-                f'dans cet email (boîte qui a reçu le challenge : {dest}).">'
-                f'📨 Ouvrir l\'email</a>'
+        if dest:
+            action_html += (
                 f'<span class="sent-email" style="font-size:11px;color:#8c8678" '
                 f'title="Boîte d\'envoi qui a reçu le challenge">→ {dest}</span>'
             )
@@ -2367,8 +2373,8 @@ def _render(client_filter: str | None = None) -> str:
       Ces filtres (MailInBlack, humail…) <b>bloquent ton email tant que tu n'as pas cliqué leur lien de validation</b> (captcha).
       Un clic = email délivré + ton adresse whitelistée pour toujours chez ce prospect.<br>
       ⚠️ <b>ManyReach supprime le lien de validation</b> avant de nous transmettre le message (vérifié : le lien est absent même du corps complet).
-      On ne peut donc pas le rendre cliquable ici. <b>📨 Ouvrir l'email</b> t'amène sur l'email du filtre dans ManyReach
-      → clique le lien de validation <b>dans cet email</b>. (<b>🔓 Valider</b> n'apparaît que dans les rares cas où le lien passe.) · <b>✕</b> une fois validé.
+      <b>📨 Ouvrir l'email</b> (sur chaque ligne) t'amène sur l'email du filtre dans ManyReach
+      → clique le lien de validation <b>dans cet email</b>. <b>🔓 Valider</b> s'ajoute quand le lien a survécu · <b>✕</b> une fois validé.
     </div>
     <div style="margin:6px 0 12px">{_backfill_form}</div>
     {_chal_rows}

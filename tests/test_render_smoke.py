@@ -154,6 +154,18 @@ def test_render_produces_html_with_a_full_alert():
             "campaign_id": "12345",
             "client_id": "cli1",
         },
+        {   # challenge AVEC lien de validation : les deux boutons (Rudy 15/12)
+            "at": (now - timedelta(minutes=12)).isoformat(),
+            "from": "phenix_info@invitations.mailinblack.com",
+            "subject": "Votre message est en attente",
+            "intent": "mailinblack_pending",
+            "status": "challenge MailInBlack — validation à cliquer",
+            "challenge_filter": "MailInBlack",
+            "validation_url": "https://invitations.mailinblack.com/valider?t=abc",
+            "destination_mailbox": "rviard@boite-deux.fr",
+            "campaign_id": "777",
+            "client_id": "cli1",
+        },
     ]
     fake = _fake_kv(actions)
     real_kv = index.kvstore
@@ -174,6 +186,10 @@ def test_render_produces_html_with_a_full_alert():
     assert "search=from:noreply%40invitations.mailinblack.com" in html_out
     assert "rudy@boite-envoi.fr" in html_out
     assert "mail.google.com" not in html_out
+    # Challenge AVEC lien : « Ouvrir l'email » reste présent à côté de « Valider ».
+    assert "search=from:phenix_info%40invitations.mailinblack.com" in html_out
+    assert "invitations.mailinblack.com/valider?t=abc" in html_out
+    assert "🔓 Valider" in html_out
     # Le bloc transfert (zone qui avait casse) doit etre rendu
     assert "Email de transfert" in html_out
     assert "mark_handoff" in html_out
