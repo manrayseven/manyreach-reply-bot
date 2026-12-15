@@ -56,6 +56,7 @@ _INTENT_FR = {
     "wrong_person_redirect": ("Mauvaise personne", "#7c3aed"),
     "not_interested_polite": ("Pas intéressé", "#dc2626"),
     "unsubscribe": ("Désinscription", "#991b1b"),
+    "legal_request": ("⚖️ RGPD / juridique — répondre sous 1 mois", "#7f1d1d"),
     "hostile": ("Hostile", "#991b1b"),
     "bounce_or_auto": ("Auto/Bounce", "#94a3b8"),
     "mailinblack_pending": ("MailInBlack", "#a855f7"),
@@ -230,6 +231,7 @@ CMACLIM_DEAD_EMAILS = [
 ALERT_INTENTS = {
     "interested_warm", "interested_lukewarm", "ask_more_info",
     "meeting_confirmed", "objection_timing", "objection_reasoned",
+    "legal_request",  # RGPD / CNIL / mise en demeure (Rudy 15/12/2026)
 }
 
 _MONTHS_FR = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet",

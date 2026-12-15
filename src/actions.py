@@ -38,6 +38,9 @@ INTENT_PROSPECT_UPDATE: dict[str, tuple[str | None, bool | None, list[str]]] = {
     "ask_more_info":                   ("Neutral",        True,  ["bot:info-requested"]),
     "not_interested_polite":           ("NotInterested",  False, ["bot:not-interested"]),
     "unsubscribe":                     ("Unsub",          False, ["bot:unsub"]),
+    # Demande RGPD / juridique : on arrête tout (Unsub + blacklist) ET on alerte
+    # Rudy, qui doit répondre lui-même sous un mois (Rudy 15/12/2026).
+    "legal_request":                   ("Unsub",          False, ["bot:rgpd"]),
     "hostile":                         ("Unsub",          False, ["bot:hostile"]),
     # bounce_or_auto: do NOT touch status. ManyReach detects its own real bounces;
     # the bot would only risk wrongly archiving a valid prospect (empty replies,
@@ -105,6 +108,8 @@ ALERT_ONLY = frozenset({
     # objection_price et objection_already_have_solution PLATS sont désormais en
     # réponse auto (feedback Rudy 11/08).
     "objection_reasoned",
+    # Demande RGPD / CNIL / mise en demeure : alerte obligatoire (délai légal).
+    "legal_request",
 })
 
 # Intents that NEVER send a reply (silent action only).
@@ -254,7 +259,7 @@ def plan_actions(
         # Only PATCH the prospect status when the mapping actually specifies one.
         # (bounce_or_auto uses None/None → tag only, never change status.)
         protege = (suivi_par_rudy(prospect)
-                   and intent not in ("unsubscribe", "hostile"))
+                   and intent not in ("unsubscribe", "hostile", "legal_request"))
         if not protege and (sending_status is not None or sending_active is not None):
             plan.actions.append(
                 PlannedAction(
@@ -278,6 +283,16 @@ def plan_actions(
                     description=f"Add tag {tag_title!r} to prospect {prospect.prospect_id}",
                 )
             )
+
+    if intent == "legal_request":
+        # Arrêt immédiat de toute prospection (blacklist), la réponse reste à Rudy.
+        plan.actions.append(
+            PlannedAction(
+                kind="blacklist_email",
+                payload={"emails": [reply.from_email]},
+                description=f"Blacklist {reply.from_email} (demande RGPD)",
+            )
+        )
 
     if intent in ALWAYS_SILENT:
         if intent in ("unsubscribe", "hostile"):

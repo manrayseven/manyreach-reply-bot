@@ -56,6 +56,7 @@ VALID_INTENTS = frozenset(
         "ask_more_info",
         "not_interested_polite",
         "unsubscribe",
+        "legal_request",  # RGPD / CNIL / mise en demeure → blacklist + ALERTE, jamais silencieux
         "hostile",
         "bounce_or_auto",
         "ack_only",  # le prospect remercie/accuse réception → on se TAIT (silencieux)
@@ -234,6 +235,30 @@ def is_stop_signal(body: str, subject: str = "") -> bool:
     if len(b) < 40 and re.search(r"\bstop\b", low):
         return True
     return False
+
+
+# DEMANDE RGPD / JURIDIQUE (Rudy 15/12/2026, cas d'une demande d'accès art. 15
+# classée « désinscription » le 06/11 : personne n'a répondu, mise en demeure le
+# 12/12). Délai légal d'un mois : ces messages doivent TOUJOURS arriver chez Rudy,
+# même si le prospect est déjà désinscrit, inconnu, ou si le fil est clôturé.
+# Biais assumé vers l'alerte : une fausse alerte coûte une lecture.
+_LEGAL_RE = re.compile(
+    r"\brgpd\b|\bgdpr\b|\bcnil\b"
+    r"|droit\s+d['’]\s?acc[eè]s|droit\s+d['’]\s?opposition|droit\s+(?:[aà]\s+l['’]\s?)?(?:effacement|oubli|rectification)"
+    r"|article[s]?\s+(?:1[2-7]|21)\b[^.\n]{0,40}(?:rgpd|r[eè]glement)"
+    r"|donn[eé]es\s+(?:[aà]\s+caract[eè]re\s+)?personnelles"
+    r"|mise\s+en\s+demeure|mets?\s+en\s+demeure|\bmettons\s+en\s+demeure"
+    r"|mon\s+avocat|notre\s+avocat|nos\s+avocats|porter\s+plainte|d[eé]p[oô]t\s+de\s+plainte|saisir\s+la\s+(?:cnil|justice)"
+    r"|l\.?\s?34-5|code\s+des\s+postes",
+    re.IGNORECASE,
+)
+
+
+def is_legal_request(body: str, subject: str = "") -> bool:
+    """True si le message parle RGPD, CNIL, droit d'accès/opposition/effacement,
+    données personnelles, mise en demeure, avocat ou plainte. Déterministe :
+    l'IA ne décide pas. Le corps doit être débarrassé de l'historique cité."""
+    return bool(_LEGAL_RE.search(subject or "") or _LEGAL_RE.search(body or ""))
 
 
 def _salvage_classification(raw: str) -> dict:

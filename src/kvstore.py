@@ -111,6 +111,7 @@ MAX_ALERTS = 500
 _ALERT_INTENTS = frozenset({
     "interested_warm", "interested_lukewarm", "ask_more_info",
     "meeting_confirmed", "objection_timing", "objection_reasoned",
+    "legal_request",
 })
 
 

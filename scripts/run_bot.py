@@ -51,7 +51,7 @@ from src.actions import (  # noqa: E402
     plan_mailinblack_actions,
     suivi_par_rudy,
 )
-from src.classifier import Classifier, _strip_html, _trim_quoted_history, is_stop_signal  # noqa: E402
+from src.classifier import Classifier, _strip_html, _trim_quoted_history, is_legal_request, is_stop_signal  # noqa: E402
 from src.conversation import build_history  # noqa: E402
 from src import clients as _clients  # noqa: E402
 from src.drafter import Drafter  # noqa: E402
@@ -1181,10 +1181,17 @@ def main() -> int:
                 # Rudy l'a fait à la main). Évite les doublons silencieux à
                 # chaque cron — important parce que /tmp processed_ids est
                 # éphémère sur Vercel.
+                # Une demande RGPD passe TOUJOURS (même prospect désinscrit, même
+                # expéditeur inconnu) : délai légal d'un mois (Rudy 15/12/2026).
+                _legal = is_legal_request(
+                    _trim_quoted_history(_strip_html(reply.body or "")), reply.subject or "")
+                if _legal:
+                    print("  ⚖️ Demande RGPD / juridique détectée — alerte obligatoire")
                 if (
                     prospect is not None
                     and (not args.only_email or args.rattrapage)
                     and not args.reprocess
+                    and not _legal
                     and prospect.sending_status in ("Unsub", "Hostile")
                 ):
                     print(f"  >> Statut terminal ({prospect.sending_status}) — skip silencieux")
@@ -1201,6 +1208,7 @@ def main() -> int:
                     prospect is None
                     and not args.only_email
                     and not args.reprocess
+                    and not _legal
                 ):
                     print(f"  >> Orphan sender {reply.from_email} (pas de prospect MR) — skip silencieux")
                     if kvstore is not None and kvstore.kv_available():
@@ -1525,6 +1533,17 @@ def main() -> int:
                         confidence=max(classification.confidence, 0.97),
                     )
 
+                # DEMANDE RGPD / JURIDIQUE → legal_request, PRIORITAIRE sur tout
+                # (stop, refus, intérêt) : blacklist + Unsub + ALERTE, jamais de
+                # réponse automatique (Rudy 15/12/2026).
+                if is_legal_request(_clean_body, reply.subject) and classification.intent != "legal_request":
+                    print(f"  ⚖️ RGPD / juridique — force legal_request (blacklist + alerte) [était {classification.intent}]")
+                    classification = _dc_replace(
+                        classification,
+                        intent="legal_request",
+                        confidence=max(classification.confidence, 0.99),
+                    )
+
                 # On enlève les signatures basiques pour évaluer la longueur réelle
                 _body_first_line = _clean_body.split("\n")[0].strip()
                 _body_short = _clean_body[:200].lower()
@@ -1796,7 +1815,7 @@ def main() -> int:
                         classification, intent="ask_more_info",
                         confidence=max(classification.confidence, 0.8),
                     )
-                if _closed and not _reopen:
+                if _closed and not _reopen and classification.intent != "legal_request":
                     print("  >> MODÈLE DE CLÔTURE DÉJÀ ENVOYÉ — fil terminé, silence")
                     log_entry["intent"] = "closed_thread"
                     log_entry["actions"] = ["silent (modèle de clôture déjà envoyé)"]
@@ -2097,7 +2116,8 @@ def main() -> int:
                         has_calendar_slots=False,
                     )
                     # On exécute uniquement update_prospect + add_tag (pas de send)
-                    alert_plan.actions = [a for a in alert_plan.actions if a.kind in ("update_prospect", "add_tag")]
+                    alert_plan.actions = [a for a in alert_plan.actions
+                                          if a.kind in ("update_prospect", "add_tag", "blacklist_email")]
                     if alert_plan.actions:
                         try:
                             execute_plan(alert_plan, reply, mr, dry_run=dry_run, tag_cache=tag_cache)
