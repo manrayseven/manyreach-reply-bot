@@ -2365,16 +2365,62 @@ def _render(client_filter: str | None = None) -> str:
         f'<button type="submit" class="btn-save" style="background:#a855f7">🛡 Importer</button>'
         f'</form>'
     )
-    _chal_rows = challenges_html or '<div class="empty-section">Aucun challenge en attente. Clique « Importer » pour rattraper les récents.</div>'
+    # VALIDATIONS RELEVÉES DANS LES BOÎTES D'ENVOI (Rudy 16/12). ManyReach ne nous
+    # transmet pas ces emails : le PC les lit à la source et dépose le lien ici.
+    from datetime import datetime as _dtv, timezone as _tzv  # noqa: PLC0415
+    try:
+        from src import validations as _val
+        _val_fiches = [f for f in _val.a_valider()
+                       if f"validation|{f['id']}" not in dismissed
+                       and (not sel_client or (f.get("client_id") or _default_cid) == sel_client)]
+        _val_releve = _val.dernier_releve()
+    except Exception:  # noqa: BLE001
+        _val_fiches, _val_releve = [], ""
+
+    def _validation_row(f: dict) -> str:
+        _lien = str(f.get("lien") or "")
+        _reste = ""
+        _fin = str(f.get("expire_le") or "")
+        if _fin:
+            try:
+                _mn = int((_dtv.fromisoformat(_fin.replace("Z", "+00:00"))
+                           - _dtv.now(_tzv.utc)).total_seconds() // 60)
+                _reste = (f" · encore {_mn} min" if _mn < 120
+                          else f" · encore {_mn // 60} h" if _mn < 2880 else f" · encore {_mn // 1440} j")
+            except (ValueError, TypeError):
+                _reste = ""
+        if _val.lien_sur(_lien):
+            _act = (f'<a class="sent-mr" style="background:#a855f7;color:#fff;border-radius:6px;'
+                    f'padding:4px 12px;font-size:12px;font-weight:600;text-decoration:none" '
+                    f'href="{html.escape(_lien)}" target="_blank" rel="noopener noreferrer" '
+                    f'title="Ouvre la page de validation de l\'antispam">🔓 Valider</a>')
+        else:
+            _act = '<span class="sent-email" style="font-size:11px">filtre inconnu : à valider depuis la boîte</span>'
+        return f"""<div class="sent-row">
+          <span class="sent-when">{_time_fr(f.get("recu_le", ""))}</span>
+          <span class="sent-pill" style="color:#a855f7;border:1px solid #a855f740">{html.escape(str(f.get("filtre") or "Antispam"))}</span>
+          <span class="sent-email" title="{html.escape(str(f.get("sujet") or ""))}">{html.escape(str(f.get("contact") or "?"))}</span>
+          {_act}
+          <span class="sent-email" style="font-size:11px;color:#8c8678" title="Boîte d'envoi bloquée">→ {html.escape(str(f.get("boite") or ""))}{_reste}</span>
+          <form method="POST" action="/{keyparam}" style="display:inline" onsubmit="this.querySelector('button').disabled=true;return true;">
+            <input type="hidden" name="action" value="dismiss_alert">
+            <input type="hidden" name="alert_id" value="{html.escape('validation|' + str(f['id']))}">
+            <button type="submit" class="alert-dismiss" title="Validé ou ignoré">✕</button>
+          </form>
+        </div>"""
+
+    _val_html = "".join(_validation_row(f) for f in _val_fiches[:100])
+    _val_note = (f"Boîtes relevées pour la dernière fois le {_time_fr(_val_releve)}."
+                 if _val_releve else "Aucun relevé des boîtes reçu pour l'instant.")
+    _chal_rows = (_val_html + challenges_html) or '<div class="empty-section">Aucune validation en attente.</div>'
     challenges_card = f"""
   <div class="card">
-    <h2>🛡 Challenges antispam à valider <span class="badge">{len(_chal_dedup)}</span></h2>
+    <h2>🛡 Challenges antispam à valider <span class="badge">{len(_val_fiches) + len(_chal_dedup)}</span></h2>
     <div class="alert-explain">
-      Ces filtres (MailInBlack, humail…) <b>bloquent ton email tant que tu n'as pas cliqué leur lien de validation</b> (captcha).
-      Un clic = email délivré + ton adresse whitelistée pour toujours chez ce prospect.<br>
-      ⚠️ <b>ManyReach supprime le lien de validation</b> avant de nous transmettre le message (vérifié : le lien est absent même du corps complet).
-      <b>📨 Ouvrir l'email</b> (sur chaque ligne) t'amène sur l'email du filtre dans ManyReach
-      → clique le lien de validation <b>dans cet email</b>. <b>🔓 Valider</b> s'ajoute quand le lien a survécu · <b>✕</b> une fois validé.
+      Ces filtres (MailInBlack, Buzzee, HUMail, SpamRock…) <b>bloquent ton email tant que tu n'as pas validé</b>.
+      <b>🔓 Valider</b> ouvre directement leur page : passe le contrôle, l'email est délivré.
+      Clique ensuite <b>✕</b> pour retirer la ligne. Les liens expirés disparaissent seuls.<br>
+      {_val_note}
     </div>
     <div style="margin:6px 0 12px">{_backfill_form}</div>
     {_chal_rows}
@@ -3112,6 +3158,8 @@ def _render(client_filter: str | None = None) -> str:
     {_alert_health}
   </div>
 
+  {challenges_card}
+
   <div class="card">
     <h2>✈ Envois automatiques récents <span class="badge">{len(sent_list)}</span></h2>
     <div class="alert-explain">Réponses <b>clairement négatives / pas intéressées</b> que le bot a traitées tout seul (réponse polie envoyée). Rien à faire — c'est ici pour ta visibilité.</div>
@@ -3123,8 +3171,6 @@ def _render(client_filter: str | None = None) -> str:
   {maquettes_card}
 
   {relances_card}
-
-  {challenges_card}
 
   {"<details style='margin-top:4px'><summary>Erreurs récentes<span class='hint'>" + str(len(error_list)) + " à vérifier</span></summary><div class='card errors'>" + errors_html + "</div></details>" if error_list else ""}
 

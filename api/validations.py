@@ -1,0 +1,52 @@
+"""Dépôt des validations antispam relevées par le PC (Rudy, 16/12/2026).
+
+POST /api/validations {"fiches": [...]} -> {"ok": true, "deposees": n}
+En-têtes X-Horodatage et X-Signature (voir src/validations.signature).
+Le PC ne peut que déposer : rien n'est lu ni validé par ici.
+"""
+from http.server import BaseHTTPRequestHandler
+import json
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from src import kvstore, validations  # noqa: E402
+
+TAILLE_MAX = 1_000_000
+
+
+class handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", 0) or 0)
+        if n <= 0 or n > TAILLE_MAX:
+            self._json(413, {"ok": False, "erreur": "taille"})
+            return
+        corps = self.rfile.read(n).decode("utf-8", "replace")
+        if not validations.signature_valide(
+                (os.environ.get("MANYREACH_API_KEY") or "").strip(),
+                self.headers.get("X-Horodatage", ""), corps,
+                self.headers.get("X-Signature", "")):
+            self._json(401, {"ok": False, "erreur": "signature"})
+            return
+        if not kvstore.kv_available():
+            self._json(503, {"ok": False, "erreur": "base indisponible"})
+            return
+        try:
+            fiches = json.loads(corps).get("fiches")
+        except (json.JSONDecodeError, AttributeError):
+            fiches = None
+        if not isinstance(fiches, list):
+            self._json(400, {"ok": False, "erreur": "fiches requises"})
+            return
+        self._json(200, {"ok": True, "deposees": validations.deposer(fiches)})
+
+    def _json(self, status: int, payload: dict):
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
