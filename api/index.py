@@ -2329,7 +2329,7 @@ def _render(client_filter: str | None = None) -> str:
         if vurl and vurl.lower().startswith(("http://", "https://")):
             # Rare : le lien de validation a survécu → validation directe en plus.
             action_html += (
-                f'<a class="sent-mr" style="background:#fff;color:#a855f7;border:1px solid #a855f7;'
+                f'<a class="sent-mr val-go" style="background:#fff;color:#a855f7;border:1px solid #a855f7;'
                 f'border-radius:6px;padding:3px 11px;font-size:12px;font-weight:600;text-decoration:none" '
                 f'href="{html.escape(vurl)}" target="_blank" rel="noopener" '
                 f'title="Ouvre directement la page de validation du filtre — passe le captcha et ton email est délivré">'
@@ -2390,7 +2390,7 @@ def _render(client_filter: str | None = None) -> str:
             except (ValueError, TypeError):
                 _reste = ""
         if _val.lien_sur(_lien):
-            _act = (f'<a class="sent-mr" style="background:#a855f7;color:#fff;border-radius:6px;'
+            _act = (f'<a class="sent-mr val-go" style="background:#a855f7;color:#fff;border-radius:6px;'
                     f'padding:4px 12px;font-size:12px;font-weight:600;text-decoration:none" '
                     f'href="{html.escape(_lien)}" target="_blank" rel="noopener noreferrer" '
                     f'title="Ouvre la page de validation de l\'antispam">🔓 Valider</a>')
@@ -3303,6 +3303,20 @@ def _render(client_filter: str | None = None) -> str:
       alert("Le serveur n'a pas pris le clic : la page va se recharger.");
       location.reload();
     }});
+  }});
+  // VALIDER = TRAITE (Rudy 17/12) : la page de l'antispam s'ouvre dans un
+  // nouvel onglet, et la ligne quitte la liste aussitot, comme avec ✕.
+  document.addEventListener('click', function(ev){{
+    var lien = ev.target && ev.target.closest ? ev.target.closest('a.val-go') : null;
+    if (!lien) return;
+    var ligne = lien.closest('.sent-row');
+    var f = ligne && ligne.querySelector('form input[name=action][value=dismiss_alert]');
+    f = f && f.form;
+    if (!f) return;
+    setTimeout(function(){{
+      if (f.requestSubmit) f.requestSubmit();
+      else {{ var b = f.querySelector('button'); if (b) b.click(); }}
+    }}, 0);
   }});
 }})();
 </script>
