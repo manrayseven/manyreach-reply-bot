@@ -249,7 +249,9 @@ _LEGAL_RE = re.compile(
     r"|donn[eé]es\s+(?:[aà]\s+caract[eè]re\s+)?personnelles"
     r"|mise\s+en\s+demeure|mets?\s+en\s+demeure|\bmettons\s+en\s+demeure"
     r"|mon\s+avocat|notre\s+avocat|nos\s+avocats|porter\s+plainte|d[eé]p[oô]t\s+de\s+plainte|saisir\s+la\s+(?:cnil|justice)"
-    r"|l\.?\s?34-5|code\s+des\s+postes",
+    r"|l\.?\s?34-5|code\s+des\s+postes"
+    r"|opposition\s+[aà]\s+(?:toute\s+|la\s+)?prospection|\bcpce\b"
+    r"|article[s]?\s+(?:12\.3|14|15|17|21(?:\.2)?)\s+du\s+(?:rgpd|r[eè]glement)",
     re.IGNORECASE,
 )
 

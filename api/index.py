@@ -1596,6 +1596,12 @@ def _render(client_filter: str | None = None) -> str:
             intent_label, intent_color = "📭 À lire dans l'outil", "#0d9488"
             a = {**a, "reply": "(message reçu mais illisible via l'API - ouvre la "
                                "conversation pour le lire et répondre)"}
+        # E-MAIL ARRIVÉ HORS MANYREACH (Rudy 18/12) : déposé par le PC qui lit les
+        # boîtes d'envoi (src/non_captes.py). L'étiquette le dit, sinon Rudy le
+        # chercherait dans ManyReach, où il n'existe pas. Une demande RGPD garde
+        # la sienne.
+        if a.get("hors_manyreach") and intent != "legal_request":
+            intent_label, intent_color = "📥 Reçu hors ManyReach", "#7c3aed"
         frm = html.escape(str(a.get("from", "")))
         # Message COMPLET (plus de troncature à 300) — nécessaire pour répondre,
         # surtout aux orphelins traités depuis le dashboard.
@@ -3459,6 +3465,7 @@ class handler(BaseHTTPRequestHandler):
             _pem = (form.get("prospect_email") or "").strip()
             _rcid = (form.get("client_id") or "").strip()
             log_status = ""
+            _sur_envoi = False
             # ID RETROUVÉ À L'ENVOI (Rudy 11/11, cas philippemessager29). Certaines
             # alertes n'ont pas d'id de message : il ne restait alors que le
             # mailto, donc aucune façon de répondre depuis le dashboard. On va le
@@ -3479,6 +3486,20 @@ class handler(BaseHTTPRequestHandler):
                             mid = _last6.message_id
                             if not from_email:
                                 from_email = _last6.to_email or None
+                        else:
+                            # E-MAIL REÇU HORS MANYREACH (Rudy 18/12) : aucune
+                            # réponse enregistrée pour ce prospect. On répond
+                            # alors sur NOTRE dernier envoi : même fil, même boîte.
+                            _p6 = _mr6.find_prospect_by_email(_pem)
+                            _env6 = [m for m in (_mr6.get_prospect_thread(_p6.prospect_id)
+                                                 if _p6 else [])
+                                     if str(m.type).startswith("Sent")]
+                            if _env6:
+                                _d6 = max(_env6, key=lambda m: m.created_at)
+                                mid = _d6.message_id
+                                _sur_envoi = True
+                                if not from_email:
+                                    from_email = _d6.from_email or None
                 except Exception as _e6:  # noqa: BLE001
                     log_status = f"❌ Réponse ManyReach : fil introuvable ({str(_e6)[:120]})"
             if not mid or not body_txt:
@@ -3525,6 +3546,12 @@ class handler(BaseHTTPRequestHandler):
                         log_status = ("⏳ Envoi lancé mais confirmation ManyReach lente "
                                       "(timeout) — l'email est probablement parti, vérifie "
                                       "le fil avant de renvoyer.")
+                    elif _sur_envoi:
+                        # ManyReach ne répond qu'à un message qu'il a reçu, et
+                        # celui-ci est arrivé hors de lui : on le dit clairement.
+                        log_status = ("❌ ManyReach n'a pas voulu envoyer : cet e-mail est arrivé "
+                                      f"hors de lui. Réponds à {_pem} depuis ta messagerie "
+                                      f"({str(e)[:120]})")
                     else:
                         log_status = f"❌ Réponse ManyReach échouée : {str(e)[:200]}"
             _ok = log_status.startswith("✉️")

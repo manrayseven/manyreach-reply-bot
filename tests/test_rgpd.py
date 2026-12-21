@@ -43,6 +43,9 @@ def test_detecte_les_vraies_demandes():
     assert is_legal_request("", subject="Demande RGPD")
     assert is_legal_request("Je transmets à mon avocat.")
     assert is_legal_request("Prospection sans consentement, article L.34-5 du code des postes.")
+    # Cas réel du 26/10 : opposition sans le mot « RGPD » dans l'objet.
+    assert is_legal_request("", subject="Opposition à la prospection – x@gmail.com")
+    assert is_legal_request("Je m'oppose : article 21.2 du RGPD et CPCE.")
 
 
 def test_ignore_les_reponses_ordinaires():
