@@ -114,3 +114,26 @@ def test_l_alerte_s_affiche_avec_son_champ_de_reponse():
     bloc = bloc[:bloc.index('<div class="alert-row">') if '<div class="alert-row">' in bloc else len(bloc)]
     assert 'name="action" value="reply_manyreach"' in bloc
     assert 'name="prospect_email" value="prospect@exemple.fr"' in bloc
+
+
+def test_le_pc_referme_ses_depots_et_rien_d_autre():
+    class _KV2:
+        def __init__(self):
+            self.fermees = []
+
+        def recent_alerts(self):
+            return [{"at": "t1", "from": "Prospect@Exemple.fr", "hors_manyreach": True},
+                    {"at": "t2", "from": "prospect@exemple.fr"},  # alerte du robot : intouchée
+                    {"at": "t3", "from": "autre@exemple.fr", "hors_manyreach": True}]
+
+        def dismiss_alert(self, i):
+            self.fermees.append(i)
+
+    kv, vrai = _KV2(), nc._kv
+    nc._kv = lambda: kv
+    try:
+        assert nc.retirer(["PROSPECT@exemple.fr", ""]) == 1
+        assert nc.retirer([]) == 0
+    finally:
+        nc._kv = vrai
+    assert kv.fermees == ["t1|prospect@exemple.fr"]

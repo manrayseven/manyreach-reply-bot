@@ -116,3 +116,23 @@ def deposer(fiches: list, maintenant: datetime | None = None) -> int:
         kv.log_action(entree(f, maintenant))
         n += 1
     return n
+
+
+def retirer(adresses: list) -> int:
+    """Ferme les alertes « hors ManyReach » de ces adresses, comme la croix.
+
+    Le PC s'en sert quand un e-mail qu'il a déposé se révèle déjà traité (un
+    rattrapage a fait remonter des demandes closes le 21/12/2026). Il ne peut
+    fermer que ses propres dépôts, jamais une alerte du robot.
+    """
+    kv = _kv()
+    voulues = {str(a or "").strip().lower() for a in (adresses or [])[:MAX_FICHES]} - {""}
+    if not voulues:
+        return 0
+    n = 0
+    for a in kv.recent_alerts():
+        de = str(a.get("from") or "").lower()
+        if a.get("hors_manyreach") and de in voulues and a.get("at"):
+            kv.dismiss_alert(f"{a['at']}|{de}")
+            n += 1
+    return n

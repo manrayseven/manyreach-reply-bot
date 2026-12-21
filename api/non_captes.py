@@ -1,6 +1,7 @@
 """Dépôt des e-mails de prospects arrivés hors ManyReach (Rudy, 18/12/2026).
 
 POST /api/non_captes {"fiches": [...]} -> {"ok": true, "deposees": n}
+POST /api/non_captes {"retirer": [adresses]} -> {"ok": true, "retirees": n}
 En-têtes X-Horodatage et X-Signature (voir src/non_captes.signature).
 Le PC ne peut que déposer : chaque e-mail nouveau devient une alerte du tableau de bord.
 """
@@ -35,9 +36,14 @@ class handler(BaseHTTPRequestHandler):
             self._json(503, {"ok": False, "erreur": "base indisponible"})
             return
         try:
-            fiches = json.loads(corps).get("fiches")
+            demande = json.loads(corps)
+            fiches, a_retirer = demande.get("fiches"), demande.get("retirer")
         except (json.JSONDecodeError, AttributeError):
-            fiches = None
+            fiches = a_retirer = None
+        # Le PC peut aussi refermer ses propres dépôts : {"retirer": [adresses]}.
+        if isinstance(a_retirer, list) and fiches is None:
+            self._json(200, {"ok": True, "retirees": non_captes.retirer(a_retirer)})
+            return
         if not isinstance(fiches, list):
             self._json(400, {"ok": False, "erreur": "fiches requises"})
             return

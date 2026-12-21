@@ -1870,31 +1870,32 @@ def _render(client_filter: str | None = None) -> str:
                 '<span class="handoff-hint">Colle dans un nouveau message Thunderbird : la mise en forme est conservée.</span>'
                 '</div></div></details>'
             )
-        # Bouton "Réponse auto" : l'IA génère une CLÔTURE POLIE (décline en douceur)
-        # et l'envoie dans le fil ManyReach, puis retire l'alerte. Pour les leads que
-        # Rudy ne veut pas traiter à la main. Confirmation avant envoi (vrai email).
-        _ai_confirm = (
-            f"Envoyer une clôture polie générée par IA à {prospect_email} ? "
-            f"Le lead sera ensuite retiré des alertes."
+        # NOT INTERESTED / UNSUBSCRIBE (Rudy 21/12) : deux boutons qui posent le
+        # statut dans ManyReach (compte de la fiche, espace compris) et ferment
+        # la fiche comme la croix. Ils remplacent « Réponse auto » : une réponse
+        # qui arrive ici, Rudy y répond toujours lui-même. L'action « ai_close »
+        # reste côté serveur, plus aucun bouton ne l'appelle.
+        def _statut_btn(_statut: str, _libelle: str, _classe: str, _titre: str) -> str:
+            return (
+                f'<form method="POST" action="/{keyparam}" style="display:inline" '
+                f'onsubmit="this.querySelector(\'button\').disabled=true;return true;">'
+                f'<input type="hidden" name="action" value="statut_prospect">'
+                f'<input type="hidden" name="statut" value="{_statut}">'
+                f'<input type="hidden" name="prospect_id" value="{html.escape(str(a.get("prospect_id") or ""))}">'
+                f'<input type="hidden" name="email" value="{html.escape(prospect_email)}">'
+                f'<input type="hidden" name="client_id" value="{html.escape(str(_eff_client_id(a) or ""))}">'
+                f'<input type="hidden" name="alert_id" value="{alert_id}">'
+                f'<button type="submit" class="alert-mr {_classe}" title="{_titre}">{_libelle}</button>'
+                f'</form>'
+            )
+        statut_btns = (
+            '<div class="act">' + _statut_btn(
+                "NotInterested", "👎 Not interested", "alert-mr-ni",
+                "Passe ce prospect en « Not interested » dans ManyReach, arrête sa séquence et ferme la fiche") + '</div>'
+            '<div class="act">' + _statut_btn(
+                "Unsub", "🚫 Unsubscribe", "alert-mr-unsub",
+                "Désinscrit ce prospect dans ManyReach (plus aucun e-mail) et ferme la fiche") + '</div>'
         )
-        ai_close_btn = (
-            f'<form method="POST" action="/{keyparam}" style="display:inline" '
-            f'onsubmit="if(!confirm({_js(_ai_confirm)}))return false;'
-            f'var b=this.querySelector(\'button\');b.disabled=true;b.innerHTML=\'⏳ IA…\';return true;">'
-            f'<input type="hidden" name="action" value="ai_close">'
-            f'<input type="hidden" name="prospect_id" value="{html.escape(str(a.get("prospect_id") or ""))}">'
-            f'<input type="hidden" name="email" value="{html.escape(prospect_email)}">'
-            f'<input type="hidden" name="alert_id" value="{alert_id}">'
-            f'<button type="submit" class="alert-mr alert-mr-ai" '
-            f'title="L\'IA rédige une clôture polie (décline en douceur, aucun engagement) '
-            f'et l\'envoie dans le fil ManyReach, puis retire l\'alerte">🤖 Réponse auto</button>'
-            f'</form>'
-        )
-        # JAMAIS DANS UN ESPACE : l'action « ai_close » ne connaît que le compte
-        # principal. Cliquée sur une piste de Laeris ou Cmaclim, elle cherchait
-        # l'adresse dans Webmarketing Conseil et pouvait répondre à l'homonyme.
-        if str(_eff_client_id(a) or "") in _ws_ids:
-            ai_close_btn = ""
         # ENVOYER MAQUETTE (Rudy 30/11) : le PC fabrique la maquette d'après le
         # fil, la publie sur WordPress, et le cron l'envoie 36 h après la
         # dernière réponse du prospect. Le clic ferme la discussion ici.
@@ -1983,7 +1984,7 @@ def _render(client_filter: str | None = None) -> str:
           <div class="alert-actions">
             <div class="act act-conv">{mr_link_html}</div>
             <div class="act">{mise_en_relation}</div>
-            <div class="act">{ai_close_btn}</div>
+            {statut_btns}
             <div class="act">{maquette_btn}</div>
             <div class="act">{lecon_btn}</div>
             <div class="act act-x">
@@ -2924,6 +2925,10 @@ def _render(client_filter: str | None = None) -> str:
  .alert-mr-sec:hover{{background:#8c8678;color:#fff;border-color:#8c8678}}
  .alert-mr-ai{{color:#6d4aff;background:#f0ecff;border-color:#d9cefb;cursor:pointer}}
  .alert-mr-ai:hover{{background:#6d4aff;color:#fff;border-color:#6d4aff;opacity:1}}
+ .alert-mr-ni{{color:#b45309;background:#fef3e2;border-color:#f5d9a8;cursor:pointer}}
+ .alert-mr-ni:hover{{background:#b45309;color:#fff;border-color:#b45309}}
+ .alert-mr-unsub{{color:#b91c1c;background:#fdecec;border-color:#f3c2c2;cursor:pointer}}
+ .alert-mr-unsub:hover{{background:#b91c1c;color:#fff;border-color:#b91c1c}}
  .alert-client{{font-size:10px;font-weight:700;color:#0d7a5f;background:#e3f4ee;border:1px solid #bfe6da;padding:1px 7px;border-radius:6px;white-space:nowrap}}
  .alert-mr-mer{{color:#0d7a5f;background:#e3f4ee;border-color:#bfe6da;cursor:pointer}}
  .alert-mr-mer:hover{{background:#0d7a5f;color:#fff;border-color:#0d7a5f;opacity:1}}
@@ -3287,7 +3292,7 @@ def _render(client_filter: str | None = None) -> str:
      prevenu en arriere-plan. En cas d'echec, on recharge : rien n'est perdu. -->
 <script>
 (function(){{
-  var RAPIDES = {{dismiss_alert:1, demande_maquette:1, annuler_maquette:1, drop_relance:1}};
+  var RAPIDES = {{dismiss_alert:1, statut_prospect:1, demande_maquette:1, annuler_maquette:1, drop_relance:1}};
   document.addEventListener('submit', function(ev){{
     var f = ev.target;
     if (!f || !f.querySelector) return;
@@ -3447,12 +3452,47 @@ class handler(BaseHTTPRequestHandler):
         form = {k: v[0] for k, v in urllib.parse.parse_qs(body).items()}
         action = form.get("action")
         _post_client = None  # compte à conserver dans la vue après le POST
+        _ajax_echec = False  # clic rapide refusé : la page recharge au lieu de cacher la fiche
         if action == "toggle":
             kvstore.set_enabled(form.get("enabled") == "1")
         elif action == "dismiss_alert":
             alert_id = (form.get("alert_id") or "").strip()
             if alert_id:
                 kvstore.dismiss_alert(alert_id)
+        elif action == "statut_prospect":
+            # NOT INTERESTED / UNSUBSCRIBE (Rudy 21/12) : le statut part dans
+            # ManyReach, dans le compte de la fiche, puis la fiche se ferme. En
+            # cas d'échec elle reste ouverte et l'erreur est écrite au journal.
+            from datetime import datetime as _dt, timezone as _tz
+            alert_id = (form.get("alert_id") or "").strip()
+            _semail = (form.get("email") or "").strip().lower()
+            _scid = (form.get("client_id") or "").strip()
+            _post_client = _scid or None
+            try:
+                from src import statut_manuel as _sm
+                from src.manyreach import (ManyReachClient as _MRC9,
+                                           workspace_api_keys as _wak9)
+                _k9 = _wak9().get(_scid) if _scid else None
+                with (_MRC9(api_key=_k9, timeout=20.0) if _k9 else _MRC9(timeout=20.0)) as _mr9:
+                    log_status = _sm.poser(_mr9, form.get("statut") or "", _semail,
+                                           form.get("prospect_id") or "")
+                if alert_id:
+                    kvstore.dismiss_alert(alert_id)
+                _sintent = "manual_reply"
+            except Exception as e:  # noqa: BLE001
+                log_status = f"❌ Statut non posé dans ManyReach : {str(e)[:200]}"
+                _sintent = "error"
+                _ajax_echec = True
+            if kvstore.kv_available():
+                kvstore.log_action({
+                    "at": _dt.now(_tz.utc).isoformat(),
+                    "from": _semail or (alert_id.split("|", 1)[1] if "|" in alert_id else ""),
+                    "subject": "Statut posé depuis le tableau de bord",
+                    "intent": _sintent,
+                    "status": log_status,
+                    "reply": "",
+                    "response": "",
+                })
         elif action == "reply_manyreach":
             # Réponse manuelle de Rudy ENVOYÉE VIA L'API ManyReach (endpoint
             # /messages/reply). Marche même pour les replies orphelins que l'UI
@@ -4595,7 +4635,10 @@ class handler(BaseHTTPRequestHandler):
         # ManyReach compris. La page retire la ligne tout de suite et n'attend
         # qu'un accusé de réception.
         if form.get("_ajax") == "1":
-            self.send_response(204)
+            if _ajax_echec:
+                self.send_response(502)
+            else:
+                self.send_response(204)
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             return

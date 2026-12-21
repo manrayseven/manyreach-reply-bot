@@ -244,7 +244,7 @@ def test_le_bouton_ferme_la_discussion_et_le_clic_est_instantane():
     assert 'class="alert-actions"' in IDX and "overflow-x:auto" not in IDX.split(".alert-actions{{")[0][-400:]
     i2 = IDX.index('<div class="alert-actions">')
     rangee = IDX[i2:i2 + 900]
-    ordre = ["{mr_link_html}", "{mise_en_relation}", "{ai_close_btn}", "{maquette_btn}", "{lecon_btn}", "dismiss_alert"]
+    ordre = ["{mr_link_html}", "{mise_en_relation}", "{statut_btns}", "{maquette_btn}", "{lecon_btn}", "dismiss_alert"]
     pos = [rangee.index(x) for x in ordre]
     assert pos == sorted(pos), pos
 
