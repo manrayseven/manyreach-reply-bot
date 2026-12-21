@@ -88,3 +88,14 @@ def test_la_fiche_montre_les_deux_boutons_et_plus_la_reponse_auto():
     assert 'name="action" value="statut_prospect"' in bloc
     assert 'value="ai_close"' not in page and "🤖 Réponse auto</button>" not in page
     assert "statut_prospect:1" in page  # la fiche part d'un clic, comme avec la croix
+
+
+def test_la_rangee_a_une_case_par_bouton():
+    """La croix est tombée à la ligne le 21/12 : sept boutons pour six cases."""
+    import re
+    idx = (Path(__file__).resolve().parents[1] / "api" / "index.py").read_text(encoding="utf-8")
+    i = idx.index('<div class="alert-actions">')
+    rangee = idx[i:idx.index('<div class="alert-msg">', i)]
+    cases = rangee.count('<div class="act') + 2  # {statut_btns} : deux cases dans une variable
+    grille = re.search(r"\.alert-actions\{\{display:grid;grid-template-columns:([^;]+);", idx).group(1)
+    assert len(re.findall(r"minmax\([^)]*\)|\d+px", grille)) == cases == 7

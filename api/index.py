@@ -2888,7 +2888,7 @@ def _render(client_filter: str | None = None) -> str:
  .alert-row{{background:#fff;border:1px solid #efe7d3;border-radius:10px;padding:9px 12px;margin-top:8px}}
  .alert-head{{display:flex;align-items:center;gap:7px;margin-bottom:6px;flex-wrap:wrap}}
  .alert-head form{{margin:0}}
- .alert-actions{{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1.45fr) minmax(0,1.15fr) minmax(0,1.45fr) minmax(0,1.25fr) 26px;gap:6px;align-items:center;max-width:820px;margin-bottom:7px}}
+ .alert-actions{{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1.4fr) minmax(0,1.3fr) minmax(0,1.2fr) minmax(0,1.4fr) minmax(0,1.2fr) 26px;gap:6px;align-items:center;max-width:980px;margin-bottom:7px}}
  .alert-actions .act{{min-width:0;display:flex;gap:4px}}
  .alert-actions .act form{{margin:0;display:flex!important;flex:1;min-width:0}}
  .alert-actions .act-conv .alert-mr-sec{{flex:0 0 30px;padding:0}}
@@ -2896,7 +2896,7 @@ def _render(client_filter: str | None = None) -> str:
  .alert-actions .alert-mr,.alert-actions .lecon-btn{{flex:1;min-width:0;height:26px;box-sizing:border-box;display:flex;align-items:center;justify-content:center;gap:4px;padding:0 6px;border-radius:7px;font-size:11.5px;font-weight:700;font-family:inherit;line-height:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}}
  .alert-actions .act-x{{justify-content:flex-end}}
  .alert-actions .act-x form{{flex:0 0 auto}}
- @media (max-width:720px){{.alert-actions{{grid-template-columns:repeat(3,minmax(0,1fr))}}}}
+ @media (max-width:720px){{.alert-actions{{grid-template-columns:repeat(3,minmax(0,1fr))}}.alert-actions .act-x{{grid-column:1/-1}}}}
  .alert-mr-maq{{background:#fff7ed;color:#c2410c;border:1px solid #fdba74}}
  .alert-mr-maq:hover{{background:#ffedd5}}
  .fil-sort{{transition:opacity .18s,transform .18s}}
