@@ -7,7 +7,35 @@ désinscription (src/actions.py), sans réponse envoyée.
 """
 from __future__ import annotations
 
+import time
+
 from .actions import suivi_par_rudy
+
+# QUOTA PARTAGÉ (Rudy 22/12, une désinscription refusée en plein passage du robot) :
+# ManyReach accepte 60 appels par minute et par compte, et le robot, les
+# relances et Lead Finder puisent dans le même quota. Le client ne réessaie
+# qu'une fois, deux secondes plus tard : un clic tombé pendant un passage du
+# robot échouait. Le clic attend donc que la minute se libère (la fonction
+# Vercel dispose de 60 s ; la ligne a déjà disparu de l'écran).
+PATIENCE_S = 40.0
+PAUSE_S = 5.0
+
+
+def _quota(exc: Exception) -> bool:
+    return getattr(exc, "status", None) == 429
+
+
+def _patienter(appel, *args, fin=None, dormir=time.sleep, horloge=time.monotonic, **kwargs):
+    """Appelle ManyReach ; sur « quota dépassé », attend et recommence.
+    `fin` : échéance commune à tous les appels d'un même clic."""
+    fin = horloge() + PATIENCE_S if fin is None else fin
+    while True:
+        try:
+            return appel(*args, **kwargs)
+        except Exception as exc:  # noqa: BLE001
+            if not _quota(exc) or horloge() + PAUSE_S > fin:
+                raise
+            dormir(PAUSE_S)
 
 # bouton -> (statut ManyReach, étiquette posée sur le prospect, libellé du journal)
 STATUTS = {
@@ -25,14 +53,17 @@ def poser(client, statut: str, email: str = "", prospect_id: str = "") -> str:
     if statut not in STATUTS:
         raise ValueError(f"statut inconnu : {statut!r}")
     cible, etiquette, libelle = STATUTS[statut]
+    fin = time.monotonic() + PATIENCE_S   # une seule patience pour tout le clic
     prospect = None
     if str(prospect_id).strip().isdigit():
         try:
-            prospect = client.get_prospect(int(prospect_id))
-        except Exception:  # noqa: BLE001 — fiche d'un autre compte : on cherche par adresse
+            prospect = _patienter(client.get_prospect, int(prospect_id), fin=fin)
+        except Exception as exc:  # noqa: BLE001 — fiche d'un autre compte : on cherche par adresse
+            if _quota(exc):
+                raise
             prospect = None
     if prospect is None and email:
-        prospect = client.find_prospect_by_email(email.strip().lower())
+        prospect = _patienter(client.find_prospect_by_email, email.strip().lower(), fin=fin)
     if prospect is None:
         raise ValueError("prospect introuvable dans ManyReach")
     # Un client gagné ou un rendez-vous pris ne redevient pas « pas intéressé »
@@ -40,7 +71,8 @@ def poser(client, statut: str, email: str = "", prospect_id: str = "") -> str:
     # désinscription, elle, passe toujours.
     if statut == "NotInterested" and suivi_par_rudy(prospect):
         return f"{libelle} : statut « {prospect.sending_status} » gardé, fiche fermée"
-    client.update_prospect(prospect.prospect_id, sending_status=cible, sending_active=False)
+    _patienter(client.update_prospect, prospect.prospect_id, sending_status=cible,
+               sending_active=False, fin=fin)
     try:
         client.add_prospect_tag(prospect.prospect_id, client.ensure_tag(etiquette))
     except Exception:  # noqa: BLE001 — l'étiquette est un repère, le statut est posé

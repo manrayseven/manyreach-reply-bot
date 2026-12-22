@@ -99,3 +99,60 @@ def test_la_rangee_a_une_case_par_bouton():
     cases = rangee.count('<div class="act') + 2  # {statut_btns} : deux cases dans une variable
     grille = re.search(r"\.alert-actions\{\{display:grid;grid-template-columns:([^;]+);", idx).group(1)
     assert len(re.findall(r"minmax\([^)]*\)|\d+px", grille)) == cases == 7
+
+
+class _Quota(Exception):
+    status = 429
+
+
+def test_quota_depasse_le_clic_attend_puis_pose_le_statut():
+    """22/12 : une désinscription refusée parce que le robot avait vidé la minute."""
+    c = _Client()
+    refus = [2]
+
+    def update(pid, **k):
+        if refus[0]:
+            refus[0] -= 1
+            raise _Quota("429")
+        c.poses.append((pid, k))
+
+    c.update_prospect = update
+    attentes, t = [], [0.0]
+
+    def dormir(s):
+        attentes.append(s)
+        t[0] += s
+
+    sm._patienter(c.update_prospect, 7, sending_status="Unsub", sending_active=False,
+                  dormir=dormir, horloge=lambda: t[0])
+    assert c.poses == [(7, {"sending_status": "Unsub", "sending_active": False})]
+    assert len(attentes) == 2
+
+
+def test_quota_toujours_plein_au_bout_de_la_patience_l_erreur_remonte():
+    t = [0.0]
+
+    def toujours():
+        raise _Quota("429")
+
+    def dormir(s):
+        t[0] += s
+
+    try:
+        sm._patienter(toujours, dormir=dormir, horloge=lambda: t[0])
+    except _Quota:
+        assert t[0] <= sm.PATIENCE_S
+    else:
+        raise AssertionError("l'erreur aurait dû remonter")
+
+
+def test_une_autre_erreur_ne_fait_pas_attendre():
+    attentes = []
+
+    def casse():
+        raise RuntimeError("404")
+
+    try:
+        sm._patienter(casse, dormir=attentes.append)
+    except RuntimeError:
+        assert attentes == []
