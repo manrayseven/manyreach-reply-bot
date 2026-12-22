@@ -381,6 +381,13 @@ def envoyer_dues(client: Any, budget_s: float = 20.0) -> dict:
         if time.monotonic() - t0 > budget_s:
             bilan["reporte"] = "budget temps"
             break
+        # VERROU ATOMIQUE (revue du 02/12, colmaté le 22/12) : l'état « envoi »
+        # est écrit après une lecture, donc deux passages qui se chevauchent
+        # pouvaient lire « prête » tous les deux et envoyer deux fois. Un SET NX
+        # de deux minutes couvre la durée maximale d'un passage (60 s).
+        if not _kv().acquire_send_lock(f"maquette:{f['email']}", ttl_seconds=120):
+            bilan[f["email"]] = "déjà en cours dans un autre passage"
+            continue
         try:
             bilan[f["email"]] = traiter(f, client)
         except Exception as exc:  # noqa: BLE001

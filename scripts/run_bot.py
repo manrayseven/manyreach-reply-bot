@@ -260,6 +260,22 @@ def _nouvelle_adresse_annoncee(corps: str, expediteur: str | None) -> str | None
     return autres[0] if autres else None
 
 
+def _arret_sans_relais(corps: str, expediteur: str | None, sujet: str = "") -> bool:
+    """Vrai si le message demande l'arrêt (STOP, « ne plus m'écrire »…) sans
+    donner d'autre adresse où écrire (revue du 02/12, colmaté le 22/12).
+
+    « Cette adresse n'est plus consultée, merci de ne plus nous écrire » était
+    tu comme un changement d'adresse : le statut ne bougeait pas, et sans
+    nouvelle adresse Lead Finder n'avait rien à basculer. La demande d'arrêt
+    n'était donc jamais appliquée. Quand une autre adresse est donnée, rien ne
+    change : Lead Finder réinscrit la nouvelle puis désinscrit l'ancienne.
+    """
+    if not is_stop_signal(corps or "", sujet or ""):
+        return False
+    src = (expediteur or "").strip().lower()
+    return not any(e.lower() != src for e in _EMAIL_DANS_CORPS_RE.findall(corps or ""))
+
+
 # LA DATE QUE LE PROSPECT DONNE LUI-MÊME (Rudy 16/11).
 # « Les éléments que j'attendais ne sont pas encore disponibles. Je pense, 1er
 # trimestre 2027. » (Eric Edouard). Le classifieur lisait déjà cette date dans
@@ -1383,6 +1399,13 @@ def main() -> int:
                     except Exception as _e:  # noqa: BLE001
                         print(f"  !! fetch_full_body: {_e}")
 
+                # PAS DE SILENCE pour une demande RGPD (Rudy 15/12 : délai légal
+                # d'un mois), relue ici sur le corps complet ; ni pour un STOP
+                # mêlé à un changement d'adresse sans autre adresse : il doit être
+                # appliqué (revue du 22/12, voir _arret_sans_relais).
+                _legal = _legal or is_legal_request(_clean_check, reply.subject or "")
+                _arret = _arret_sans_relais(_clean_check, reply.from_email, reply.subject or "")
+
                 # MESSAGE VIDE / ILLISIBLE (contenu non exposé par l'API, ex.
                 # certains emails iPhone — cas metaphase 10/08) : on ne DEVINE PAS.
                 # C'est un vrai reply d'un prospect non-terminal → ALERTE forcée
@@ -1417,7 +1440,9 @@ def main() -> int:
                 _silence = None
                 _new_addr = _nouvelle_adresse_annoncee(
                     _clean_check, reply.from_email)
-                if _ADDRESS_CHANGE_RE.search(_clean_check):
+                if _legal:
+                    pass
+                elif _ADDRESS_CHANGE_RE.search(_clean_check) and not _arret:
                     _silence = "changement d'adresse / départ"
                 elif _new_addr:
                     _silence = f"nouvelle adresse annoncée ({_new_addr})"

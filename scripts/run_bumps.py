@@ -95,6 +95,12 @@ def main() -> int:
             pass
 
     print(f"=== Relances — {'DRY-RUN' if dry_run else 'LIVE'} — regles Rudy : rdv / proposition ===")
+    # BOT EN PAUSE (revue du 02/12, colmate le 22/12) : /api/bumps appelait ce
+    # passage sans regarder le bouton du tableau de bord. /api/cron le
+    # verifiait deja ; la verification vit desormais ici, pour les deux routes.
+    if not dry_run and kvstore.kv_available() and not kvstore.is_enabled():
+        print("Bot EN PAUSE (bouton du tableau de bord) — aucune relance.")
+        return 0
     if not dry_run and not send_window_open():
         print("Hors fenêtre d'envoi — on ne relance pas maintenant. Réessaie en heures ouvrées.")
         _trace("hors fenetre d'envoi")
@@ -323,7 +329,7 @@ def main() -> int:
                 print(f"- {email} : etiquettes illisibles — relance programmee gardee pour le prochain passage")
                 continue
             if _tlt:
-                print(f"- {email} : etiquette « tres long terme » — relance programmee retiree")
+                print(f"- {email} : etiquette « tres long terme » ou « pas de relance » — relance programmee retiree")
                 if not dry_run:
                     kvstore.drop_relance(email)
                 n_annulees += 1
@@ -344,6 +350,13 @@ def main() -> int:
             if dry_run:
                 print(f"    [DRY-RUN] enverrait : {body[:140]}...")
             else:
+                # VERROU (revue du 02/12, colmate le 22/12) : /api/bumps et le
+                # tour de relance de /api/cron peuvent se chevaucher ; sans
+                # verrou, les deux lisaient la meme echeance et envoyaient deux
+                # fois avant que drop_relance ne passe.
+                if not kvstore.acquire_send_lock(f"promesse:{email}", ttl_seconds=900):
+                    print("    (relance promise deja en cours d'envoi par un autre passage)")
+                    continue
                 try:
                     mr.send_reply(message_id=last_reply.message_id, body_html=body, send_as_reply=True)
                 except ManyReachError as _e:
@@ -352,6 +365,13 @@ def main() -> int:
                         break
                     continue
                 kvstore.drop_relance(email)
+                # PLAFOND JOURNALIER : les relances promises n'etaient comptees
+                # que dans le passage en cours, jamais dans le compteur du jour.
+                # Chaque passage horaire repartait donc de zero pour elles.
+                try:
+                    kvstore.add_bump_sent(jour)
+                except Exception:  # noqa: BLE001
+                    pass
                 print("    [ENVOYE] relance promise")
             n_promesses += 1
             n_bumped += 1
@@ -524,7 +544,7 @@ def main() -> int:
                 continue
             # Meme regle pour les relances de rendez-vous et de proposition.
             if mr.est_tres_long_terme(prospect.prospect_id) is not False:
-                print(f"  . {email} [{_statut}] : etiquette « tres long terme » ou illisible — pas de relance du bot")
+                print(f"  . {email} [{_statut}] : etiquette « tres long terme », « pas de relance » ou illisible — pas de relance du bot")
                 continue
             print(f"- {email} [{_statut}] → relance {decision.motif} "
                   f"#{decision.numero} ({decision.raison})")

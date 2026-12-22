@@ -531,12 +531,17 @@ class ManyReachClient:
         None = étiquettes illisibles. L'appelant doit alors s'abstenir
         d'envoyer (revue du 02/12 : répondre « non » laissait partir la
         relance qu'on voulait justement empêcher).
+
+        L'étiquette « pas de relance » (Rudy 01/12 : « arrête de relancer X »)
+        vaut la même chose ici : aucune relance du bot. Lead Finder la lisait
+        déjà ; la relance promise du bot, elle, l'ignorait (revue du 22/12).
+        Une seule lecture des étiquettes pour les deux.
         """
         import unicodedata as _u
         try:
             for titre in self.prospect_tag_titles(prospect_id):
                 nu = "".join(c for c in _u.normalize("NFD", titre) if not _u.combining(c)).lower()
-                if re.search(r"tres[ _-]*long[ _-]*terme", nu):
+                if re.search(r"tres[ _-]*long[ _-]*terme|pas[ _-]*de[ _-]*relance", nu):
                     return True
         except Exception:  # noqa: BLE001
             return None
