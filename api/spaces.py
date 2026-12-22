@@ -12,7 +12,6 @@ Authorization: Bearer <secret>.
 """
 from http.server import BaseHTTPRequestHandler
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -23,9 +22,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 class handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        secret = os.environ.get("CRON_SECRET")
-        auth = self.headers.get("Authorization", "")
-        if secret and auth != f"Bearer {secret}":
+        from src.securite import cron_autorise
+        if not cron_autorise(self.headers.get("Authorization", "")):
             self._json(401, {"ok": False, "error": "unauthorized"})
             return
         from src.spaces import run_spaces

@@ -96,6 +96,11 @@ def _cmd(*args: Any) -> Any:
 def is_enabled(default: bool = True) -> bool:
     val = _cmd("GET", ENABLED_KEY)
     if val is None:
+        # COUPURE ≠ CLÉ ABSENTE (revue du 02/12, colmaté le 22/12) : une
+        # seconde de panne Redis faisait repartir un bot mis en pause. État
+        # inconnu = on ne fait rien ; les réponses attendent le passage suivant.
+        if getattr(_ETAT, "erreur", False):
+            return False
         return default
     return str(val) not in ("0", "false", "off", "")
 

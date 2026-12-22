@@ -5,9 +5,7 @@ Usage : GET /api/admin?action=mark_orphan&email=foo@bar.com
         avec l'en-tête Authorization: Bearer <CRON_SECRET>
 """
 from http.server import BaseHTTPRequestHandler
-import hmac
 import json
-import os
 import sys
 import urllib.parse
 from pathlib import Path
@@ -16,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from src import kvstore  # noqa: E402
+from src.securite import cron_autorise  # noqa: E402
 
 
 class handler(BaseHTTPRequestHandler):
@@ -24,10 +23,7 @@ class handler(BaseHTTPRequestHandler):
         # Même secret que /api/cron. L'adresse de cette route est lisible dans un
         # dépôt public : sans contrôle, n'importe qui pouvait marquer une adresse
         # « orpheline » et remplir la base.
-        secret = os.environ.get("CRON_SECRET")
-        if secret and not hmac.compare_digest(
-                self.headers.get("Authorization", "").encode("utf-8"),
-                f"Bearer {secret}".encode("utf-8")):
+        if not cron_autorise(self.headers.get("Authorization", "")):
             self.send_response(401)
             self.send_header("Content-Type", "application/json")
             self.end_headers()

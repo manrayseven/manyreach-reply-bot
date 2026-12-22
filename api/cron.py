@@ -108,9 +108,8 @@ def _rattrapage_due() -> bool:
 
 class handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        secret = os.environ.get("CRON_SECRET")
-        auth = self.headers.get("Authorization", "")
-        if secret and auth != f"Bearer {secret}":
+        from src.securite import cron_autorise
+        if not cron_autorise(self.headers.get("Authorization", "")):
             self._json(401, {"ok": False, "error": "unauthorized"})
             return
 

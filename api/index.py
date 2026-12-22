@@ -4659,5 +4659,12 @@ class handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
         self.send_header("Pragma", "no-cache")
         self.send_header("Expires", "0")
+        # Revue du 22/12 : la clé du tableau de bord est dans l'adresse. Aucun
+        # lien sortant (fiche ManyReach, site d'un prospect) ne doit la
+        # transmettre ; la page ne s'affiche pas non plus dans le cadre d'un
+        # autre site (clic détourné sur « Unsubscribe », « Envoyer maquette »).
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(content.encode("utf-8"))
